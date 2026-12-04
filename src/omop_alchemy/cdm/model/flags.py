@@ -48,6 +48,20 @@ def normalised_flag_expr(
     return sa.func.nullif(sa.func.trim(column), "")
 
 
+def flag_equals_expr(
+    column: sa.SQLColumnExpression[str | None],
+    flag: StrEnum,
+) -> sa.SQLColumnExpression[bool]:
+    """Return a two-valued expression that is true when ``column`` holds ``flag``.
+
+    Matches the normalised value, tolerating surrounding whitespace. The raw
+    equality is tried first and the trimmed comparison second, so the planner
+    can use column statistics; ``IS TRUE`` turns NULL into false so negation is
+    the exact complement.
+    """
+    return sa.or_(column == flag.value, sa.func.trim(column) == flag.value).is_(True)
+
+
 def normalised_flag(value: str | None) -> str | None:
     """Python counterpart to :func:`normalised_flag_expr`.
 
@@ -71,4 +85,4 @@ class InvalidReasonMixin:
     @classmethod
     def is_valid_expr(cls) -> sa.SQLColumnExpression[bool]:
         """SQL-side counterpart to :attr:`is_valid`."""
-        return normalised_flag_expr(cls.invalid_reason).is_(None)
+        return sa.or_(cls.invalid_reason.is_(None), sa.func.trim(cls.invalid_reason) == "")
