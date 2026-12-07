@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -499,6 +499,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cc/28/c14e053b6762b1044f34a13aab6859bbf40456d37d23aa286ac24cfd9a5d/executing-2.2.1.tar.gz", hash = "sha256:3632cc370565f6648cc328b32435bd120a1e4ebb20c77e3fdde9a13cd1e533c4", size = 1129488, upload-time = "2025-09-01T09:48:10.866Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c1/ea/53f2148663b321f21b5a606bd5f191517cf40b7072c0497d3c92c4a13b1e/executing-2.2.1-py2.py3-none-any.whl", hash = "sha256:760643d3452b4d777d295bb167ccc74c64a81df23fb5e08eff250c425a4b2017", size = 28317, upload-time = "2025-09-01T09:48:08.5Z" },
+]
+
+[[package]]
+name = "filelock"
+version = "3.32.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0f/59/e19834834cb01a32febfbb0f8a23a9088088f5d45991824ff2bc3b5e8acb/filelock-3.32.7.tar.gz", hash = "sha256:37b8a3d9811b0f9aef7e5ec5c71bb320de52df51e6ca9bcd6f5ad81187660da7", size = 225154, upload-time = "2026-09-16T00:24:20.907Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/15/df/31098c5aeb4d966b553641472bd55fcf5fdfac953549894b8a765ba44e91/filelock-3.32.7-py3-none-any.whl", hash = "sha256:65ff0d0190ea42038b32bda4b77834fb05be2cad4c5b9b01aa4dfb3614536e52", size = 100157, upload-time = "2026-09-16T00:24:19.543Z" },
 ]
 
 [[package]]
@@ -1251,10 +1260,11 @@ wheels = [
 
 [[package]]
 name = "oa-configurator"
-version = "2.1.0"
+version = "2.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
+    { name = "filelock" },
     { name = "pydantic" },
     { name = "rich" },
     { name = "sqlalchemy" },
@@ -1262,9 +1272,9 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/5a/e1061864a6f9abc9c49e26ab84a51dfc8f40616906c853e01ccbc022b477/oa_configurator-2.1.0.tar.gz", hash = "sha256:89e33ab58bd428081b1c1c8ce1b4ad7d4a7d4b4627bcbc20d8cd6502811f627c", size = 298778, upload-time = "2026-10-26T21:01:07.87Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/93/df48129f8d22c88b930149cd18030c2034b8a91d403a6ee4072836ab3a1c/oa_configurator-2.2.0.tar.gz", hash = "sha256:41030b54247e5074d1f663b2c6b910885f6d12cb0ca58a9175159efd55119d91", size = 321838, upload-time = "2026-12-07T05:40:35.36Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/59/44/38cdd910fe7544b118d7a5fc741417f1be0a4a95fdb754d8d5f3a016b9f9/oa_configurator-2.1.0-py3-none-any.whl", hash = "sha256:44c2fc43cf01398e598fc4d0fd4b17f9a3090cc35b6a378cdaf8e40fbfab0a0a", size = 126679, upload-time = "2026-10-26T21:01:05.893Z" },
+    { url = "https://files.pythonhosted.org/packages/01/9f/0d5c7af66cb1dfccf8cb4a6938e25450fb86d0daaf27df783e6cf13d1e7b/oa_configurator-2.2.0-py3-none-any.whl", hash = "sha256:b1e8a27e0fd7e4efba66ec6921588eed5d67bebc6bacd2bb4ab4fd73ddaa07c7", size = 132833, upload-time = "2026-12-07T05:40:33.782Z" },
 ]
 
 [package.optional-dependencies]
@@ -1282,6 +1292,7 @@ dev = [
 ]
 duckdb = [
     { name = "duckdb-sqlalchemy" },
+    { name = "sqlalchemy" },
 ]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
@@ -1318,7 +1329,7 @@ dev = [
     { name = "ty" },
 ]
 duckdb = [
-    { name = "duckdb-sqlalchemy" },
+    { name = "oa-configurator", extra = ["duckdb"] },
 ]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
@@ -1329,7 +1340,6 @@ semantics = [
 
 [package.metadata]
 requires-dist = [
-    { name = "duckdb-sqlalchemy", marker = "extra == 'duckdb'", specifier = ">=1.5" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.0" },
     { name = "ipython", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "mkdocs", marker = "extra == 'dev'", specifier = ">=1.6.1" },
@@ -1337,7 +1347,8 @@ requires-dist = [
     { name = "mkdocs-mermaid2-plugin", marker = "extra == 'dev'" },
     { name = "mkdocstrings-python", marker = "extra == 'dev'", specifier = ">=2.0.1" },
     { name = "oa-configurator", specifier = ">=2.1.0,<3" },
-    { name = "oa-configurator", extras = ["dev", "duckdb", "postgres"], marker = "extra == 'dev'", specifier = ">=2.1.0,<3" },
+    { name = "oa-configurator", extras = ["dev", "duckdb", "postgres"], marker = "extra == 'dev'", specifier = ">=2.2.0,<3" },
+    { name = "oa-configurator", extras = ["duckdb"], marker = "extra == 'duckdb'", specifier = ">=2.2.0,<3" },
     { name = "omop-semantics", marker = "extra == 'semantics'", specifier = ">=0.8,<0.9" },
     { name = "orm-loader", specifier = ">=3.0.0,<4" },
     { name = "orm-loader", extras = ["duckdb"], marker = "extra == 'dev'", specifier = ">=3.0.0,<4" },
