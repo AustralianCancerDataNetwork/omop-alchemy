@@ -29,6 +29,8 @@ from typing import Any
 import sqlalchemy as sa
 import sqlalchemy.orm as so
 
+from omop_alchemy.statements import in_values
+
 from .runtime import descendant_concept_select, descendant_membership
 from .semantics import ConceptGroupAnchors
 
@@ -129,10 +131,10 @@ class ConceptGroupSpec:
                 )
             clauses.append(expr)
         elif parents:
-            clauses.append(column.in_(parents))
+            clauses.append(in_values(column, parents))
 
         if exact:
-            clauses.append(column.in_(exact))
+            clauses.append(in_values(column, exact))
 
         if not clauses:
             return sa.false()

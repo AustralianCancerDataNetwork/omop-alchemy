@@ -20,11 +20,12 @@ import sqlalchemy as sa
 import sqlalchemy.exc as sa_exc
 import sqlalchemy.orm as so
 from oa_configurator import (
-    Dialect,
     ResolvedCDMDatabase,
     Role,
     statement_schema_tags,
 )
+
+from omop_alchemy.statements import in_values
 
 
 class CDMSession(so.Session):
@@ -165,8 +166,7 @@ def filter_by_keys(
     Emits a plain subquery when *session* sends both to one engine, letting
     the database do the work; ``create_engines()`` returns one engine for both
     roles whenever they share a database. Only when they are genuinely separate is the key set read
-    out through *session* and inlined, as a single array parameter where the
-    dialect supports one and as an expanded list otherwise.
+    out through *session* and inlined as one parameter by :func:`in_values`.
 
     Parameters
     ----------
@@ -185,10 +185,8 @@ def filter_by_keys(
 
     Notes
     -----
-    An array parameter has no practical ceiling and needs no write access,
-    so nothing is materialised into a temporary table. An expanded list is
-    bounded by the driver's parameter limit, which on PostgreSQL is reached
-    around 65,000 keys and is why the array form is preferred there.
+    One parameter has no practical ceiling on the number of keys and needs no
+    write access, so nothing is materialised into a temporary table.
     """
     column_select = sa.select(column)
     bind = session.get_bind(clause=column_select)
@@ -196,10 +194,4 @@ def filter_by_keys(
     if bind.engine is keys_bind.engine:
         return column.in_(keys_select)
 
-    keys = session.execute(keys_select).scalars().all()
-    if not keys:
-        return sa.false()
-    if bind.engine.dialect.name == Dialect.POSTGRESQL:
-        key_type = column_select.selected_columns[0].type
-        return column == sa.any_(sa.literal(list(keys), sa.ARRAY(key_type)))
-    return column.in_(list(keys))
+    return in_values(column, session.execute(keys_select).scalars().all())

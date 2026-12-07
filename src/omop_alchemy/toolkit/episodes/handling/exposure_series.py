@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from omop_alchemy.cdm.model import Drug_Exposure
+from omop_alchemy.statements import in_values
 
 
 def _episode_date_bounds(episode):
@@ -55,7 +56,7 @@ def resolve_drug_exposure_series(
             Drug_Exposure.drug_exposure_start_date.between(start, end),
         )
         if concept_id_set is not None:
-            stmt = stmt.where(Drug_Exposure.drug_concept_id.in_(concept_id_set))
+            stmt = stmt.where(in_values(Drug_Exposure.drug_concept_id, concept_id_set))
 
         for row in session.execute(stmt).scalars():
             if row.drug_exposure_id in seen_ids:

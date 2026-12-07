@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from omop_alchemy.cdm.model import Measurement
+from omop_alchemy.statements import in_values
 from omop_alchemy.toolkit.episodes.handling import episode_attachment_window
 
 ReadingSource = Literal["explicit", "window", "person"]
@@ -91,7 +92,7 @@ def resolve_measurement_series(
         window_start, window_end = episode_attachment_window(episode)
         stmt = select(Measurement).where(
             Measurement.person_id == episode.person_id,
-            Measurement.measurement_concept_id.in_(concept_id_set),
+            in_values(Measurement.measurement_concept_id, concept_id_set),
             Measurement.measurement_date.between(window_start, window_end),
         )
         if exclude_modifiers:
@@ -130,7 +131,7 @@ def resolve_person_measurement_series(
     if session is not None:
         stmt = select(Measurement).where(
             Measurement.person_id == episode.person_id,
-            Measurement.measurement_concept_id.in_(concept_id_set),
+            in_values(Measurement.measurement_concept_id, concept_id_set),
         )
         if exclude_modifiers:
             stmt = stmt.where(Measurement.measurement_event_id.is_(None))
