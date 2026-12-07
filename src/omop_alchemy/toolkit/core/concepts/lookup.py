@@ -22,6 +22,7 @@ import sqlalchemy.orm as so
 from omop_alchemy.cdm.model import ConceptRow
 from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Ancestor, Concept_Synonym
 from omop_alchemy.cdm.query import ConceptFilter
+from omop_alchemy.statements import in_values
 
 from .normalizers import normalize_default
 
@@ -208,7 +209,7 @@ class OMOPConceptSource:
         ).join(Concept, Concept.concept_id == Concept_Synonym.concept_id)
 
         if concept_ids is not None:
-            query = query.where(Concept_Synonym.concept_id.in_(list(concept_ids)))
+            query = query.where(in_values(Concept_Synonym.concept_id, concept_ids))
 
         rows = session.execute(query).all()
 
@@ -270,7 +271,7 @@ class OMOPConceptSource:
             query = query.join(
                 Concept_Ancestor,
                 Concept_Ancestor.descendant_concept_id == Concept.concept_id,
-            ).where(Concept_Ancestor.ancestor_concept_id.in_(parents))
+            ).where(in_values(Concept_Ancestor.ancestor_concept_id, parents))
 
         query = ConceptFilter(
             domains=(domain_id,) if domain_id else None,
@@ -281,7 +282,7 @@ class OMOPConceptSource:
         ).apply(query)
 
         if concept_class_id:
-            query = query.where(Concept.concept_class_id.in_(list(concept_class_id)))
+            query = query.where(in_values(Concept.concept_class_id, concept_class_id))
         if code_filter:
             query = query.where(Concept.concept_code.ilike(f"%{code_filter}%"))
 

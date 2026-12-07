@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 
 from omop_alchemy.cdm.model.vocabulary import Concept
+from omop_alchemy.statements import in_values
 
 
 @dataclass(frozen=True)
@@ -55,13 +56,13 @@ class ConceptFilter:
     def apply(self, query: sa.Select) -> sa.Select:
         """Apply filter constraints to a Select whose FROM clause includes Concept."""
         if self.concept_ids is not None:
-            query = query.where(Concept.concept_id.in_(self.concept_ids))
+            query = query.where(in_values(Concept.concept_id, self.concept_ids))
 
         if self.domains is not None:
-            query = query.where(Concept.domain_id.in_(self.domains))
+            query = query.where(in_values(Concept.domain_id, self.domains))
 
         if self.vocabularies is not None:
-            query = query.where(Concept.vocabulary_id.in_(self.vocabularies))
+            query = query.where(in_values(Concept.vocabulary_id, self.vocabularies))
 
         if self.require_standard:
             query = query.where(

@@ -13,6 +13,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import object_session
 
 from omop_alchemy.cdm.model.structural import EpisodeView
+from omop_alchemy.statements import in_values
 
 from .concept_sets import (
     disease_episode_type_concept_ids,
@@ -104,7 +105,7 @@ class OncologyEpisode(
     @is_disease_episode.inplace.expression
     @classmethod
     def _is_disease_episode_expression(cls):
-        return cls.episode_concept_id.in_(disease_episode_type_concept_ids())
+        return in_values(cls.episode_concept_id, disease_episode_type_concept_ids())
 
     @hybrid_property
     def is_overarching(self) -> bool:
@@ -122,7 +123,7 @@ class OncologyEpisode(
     @is_treatment_episode.inplace.expression
     @classmethod
     def _is_treatment_episode_expression(cls):
-        return cls.episode_concept_id.in_(treatment_episode_type_concept_ids())
+        return in_values(cls.episode_concept_id, treatment_episode_type_concept_ids())
 
     @hybrid_property
     def is_treatment_regimen(self) -> bool:
