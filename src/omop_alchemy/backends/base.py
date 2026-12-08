@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +22,10 @@ class FullTextTargetConfig:
     source_column_name: str
     vector_column_name: str
     index_name: str
+
+
+_STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
+_IGNORED_PREDICATE_TEXT = re.compile(r"[\s()]")
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,22 @@ class SidecarConfig:
     index_name: str
     feature: str
     setup_hint: str
+
+
+@dataclass(frozen=True)
+class IndexUsage:
+    """Storage and use of one live index.
+
+    Attributes
+    ----------
+    size_bytes : int or None
+        On-disk size of the index, when the backend reports it.
+    scans : int or None
+        Number of scans since statistics were last reset, when the backend reports it.
+    """
+
+    size_bytes: int | None = None
+    scans: int | None = None
 
 
 class FullTextError(RuntimeError):
@@ -180,6 +201,23 @@ class Backend(ABC):
         """
         raise FeatureNotSupportedError("Functional-index expression normalization", self)
 
+    def normalize_index_predicate(self, sql_text: str) -> str:
+        """Canonicalize a partial-index WHERE predicate for comparison.
+
+        Whitespace, parentheses and case are ignored outside string literals, since a
+        database may print a predicate back with parentheses the ORM text does not have.
+        """
+        parts: list[str] = []
+        last_end = 0
+        for match in _STRING_LITERAL.finditer(sql_text):
+            parts.append(
+                _IGNORED_PREDICATE_TEXT.sub("", sql_text[last_end : match.start()]).lower()
+            )
+            parts.append(match.group(0))
+            last_end = match.end()
+        parts.append(_IGNORED_PREDICATE_TEXT.sub("", sql_text[last_end:]).lower())
+        return "".join(parts)
+
     # ── Table operations ─────────────────────────────────────────────────────
 
     def analyze_table(
@@ -205,6 +243,20 @@ class Backend(ABC):
         SQLAlchemy reflection so expression-based indexes are handled correctly.
         """
         raise FeatureNotSupportedError("Index existence check", self)
+
+    def index_usage(
+        self,
+        conn: sa.Connection,
+        index_name: str,
+        *,
+        schema_tag: str = Role.PRIMARY.value,
+    ) -> IndexUsage:
+        """Return the size and scan count of a live index. Empty when the backend reports neither."""
+        return IndexUsage()
+
+    def extension_installed(self, conn: sa.Connection, extension_name: str) -> bool:
+        """Return True when the named database extension is installed. False by default."""
+        return False
 
     def drop_index_if_exists(
         self,
