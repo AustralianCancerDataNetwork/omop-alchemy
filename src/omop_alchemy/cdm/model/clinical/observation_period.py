@@ -24,7 +24,7 @@ class Observation_Period(CDMTableBase, Base):
         {"schema": Role.PRIMARY.value},
     )
 
-    observation_period_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    observation_period_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )

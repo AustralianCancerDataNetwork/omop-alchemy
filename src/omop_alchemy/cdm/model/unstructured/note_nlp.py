@@ -24,7 +24,7 @@ class Note_NLP(CDMTableBase, Base):
         omop_index(__tablename__, "note_nlp_concept_id"),
     )
 
-    note_nlp_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    note_nlp_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
 
     note_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "note.note_id")),

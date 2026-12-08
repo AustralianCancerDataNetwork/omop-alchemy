@@ -45,7 +45,7 @@ class Episode(CDMTableBase, Base, PersonScoped):
         omop_index(__tablename__, "episode_parent_id"),
     )
 
-    episode_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    episode_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     # use_alter=True routes this FK through ALTER TABLE ADD CONSTRAINT so DuckDB's shim
     # can permanently skip it, since DuckDB would otherwise reject bulk-load rows inserted
     # before their own parent row exists.

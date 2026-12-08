@@ -41,7 +41,9 @@ class Procedure_Occurrence(CDMTableBase, Base, PersonScoped, HealthSystemContext
         omop_index(__tablename__, "procedure_concept_id"),
         omop_index(__tablename__, "visit_occurrence_id"),
     )
-    procedure_occurrence_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    procedure_occurrence_id: so.Mapped[int] = so.mapped_column(
+        primary_key=True, autoincrement=False
+    )
     procedure_concept_id: so.Mapped[int] = required_concept_fk()
     procedure_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)
     procedure_datetime: so.Mapped[date | None] = so.mapped_column(

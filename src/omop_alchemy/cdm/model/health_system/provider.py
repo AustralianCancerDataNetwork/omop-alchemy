@@ -26,7 +26,7 @@ class Provider(CDMTableBase, Base):
         omop_table_options(cluster_on=omop_primary_key_index_name("provider")),
     )
 
-    provider_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    provider_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     provider_name: so.Mapped[str | None] = so.mapped_column(sa.String(255), nullable=True)
     npi: so.Mapped[str | None] = so.mapped_column(sa.String(20), nullable=True)
     dea: so.Mapped[str | None] = so.mapped_column(sa.String(20), nullable=True)
