@@ -87,6 +87,7 @@ class Status(StrEnum):
 
     # informational: an intentionally supported state
     RENAMED = ("renamed", Severity.INFO)
+    OPTIONAL = ("optional", Severity.INFO)
 
     # errors/failures
     RELOCATED = ("relocated", Severity.ERROR)

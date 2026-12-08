@@ -23,6 +23,31 @@ class FullTextTargetConfig:
     index_name: str
 
 
+@dataclass(frozen=True)
+class SidecarConfig:
+    """A column and index pair a backend adds to an ORM table outside the ORM models.
+
+    Attributes
+    ----------
+    table_name : str
+        Table carrying the sidecar.
+    column_name : str
+        Column the sidecar adds.
+    index_name : str
+        Index the sidecar adds.
+    feature : str
+        Name of the feature the sidecar provides, used in reports.
+    setup_hint : str
+        Command that installs the sidecar.
+    """
+
+    table_name: str
+    column_name: str
+    index_name: str
+    feature: str
+    setup_hint: str
+
+
 class FullTextError(RuntimeError):
     """Raised when a full-text search maintenance operation fails."""
 
@@ -246,6 +271,10 @@ class Backend(ABC):
     @property
     def fulltext_targets(self) -> tuple[FullTextTargetConfig, ...]:
         """Return the fulltext target configs managed by this backend. Empty by default."""
+        return ()
+
+    def owned_sidecars(self, table_name: str) -> tuple[SidecarConfig, ...]:
+        """Return the sidecars this backend may add to *table_name*. Empty by default."""
         return ()
 
     def fulltext_vector_column(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from contextlib import ExitStack
 from dataclasses import dataclass
+from typing import Literal
 
 import sqlalchemy as sa
 from oa_configurator import (
@@ -25,7 +26,7 @@ from sqlalchemy.engine.interfaces import (
     ReflectedIndex,
 )
 
-from ..backends import Backend, backend_supports, resolve_backend
+from ..backends import Backend, SidecarConfig, backend_supports, resolve_backend
 from ._cli_utils import Severity, Status
 from .cli_indexes import (
     _cluster_column_names,
@@ -263,6 +264,8 @@ class _TableInspection:
         Reflected columns by name.
     actual_indexes : dict
         Reflected named indexes by name.
+    sidecars : tuple
+        Sidecars the backend may add to the table.
     """
 
     table: MaintenanceTable
@@ -274,6 +277,7 @@ class _TableInspection:
     physical_schema: str | None
     actual_columns: dict[str, ReflectedColumn]
     actual_indexes: dict[str, ReflectedIndex]
+    sidecars: tuple[SidecarConfig, ...]
 
     def issue(
         self,
@@ -296,6 +300,38 @@ class _TableInspection:
             actual=actual,
             detail=detail,
         )
+
+
+def _sidecar_notice(
+    inspection: _TableInspection, component: Literal["column", "index"], name: str
+) -> tuple[Status, str] | None:
+    """Status and detail for a live column or index that belongs to a backend sidecar.
+
+    Returns
+    -------
+    tuple or None
+        ``OPTIONAL`` when the sidecar's column and index are both present, ``WARNING``
+        when only one is. None when *name* belongs to no sidecar.
+    """
+    for sidecar in inspection.sidecars:
+        if component == "column" and name == sidecar.column_name:
+            partner_component, partner_name = "index", sidecar.index_name
+            partner_present = partner_name in inspection.actual_indexes
+        elif component == "index" and name == sidecar.index_name:
+            partner_component, partner_name = "column", sidecar.column_name
+            partner_present = partner_name in inspection.actual_columns
+        else:
+            continue
+        if partner_present:
+            return (
+                Status.OPTIONAL,
+                f"{sidecar.feature} {component} installed by '{sidecar.setup_hint}'.",
+            )
+        return Status.WARNING, (
+            f"{sidecar.feature} {component} is installed without its {partner_component} "
+            f"('{partner_name}'). Run '{sidecar.setup_hint}'."
+        )
+    return None
 
 
 def _absent_table_outcome(
@@ -370,14 +406,18 @@ def _reconcile_columns(inspection: _TableInspection) -> list[ReconciliationIssue
 
     for column_name, actual_column in actual_columns.items():
         if column_name not in expected_columns:
+            status, detail = _sidecar_notice(inspection, "column", column_name) or (
+                Status.UNEXPECTED,
+                "Column exists in the database but is not defined in ORM metadata.",
+            )
             issues.append(
                 inspection.issue(
                     "column",
                     column_name,
-                    Status.UNEXPECTED,
+                    status,
                     expected=None,
                     actual=_normalized_type(actual_column["type"], dialect),
-                    detail="Column exists in the database but is not defined in ORM metadata.",
+                    detail=detail,
                 )
             )
 
@@ -712,19 +752,29 @@ def _reconcile_unexpected_indexes(
     expected_indexes: dict[str, sa.Index],
     renamed_actual_names: set[str],
 ) -> list[ReconciliationIssue]:
-    """Live indexes the ORM does not declare and that are not a renamed match."""
-    return [
-        inspection.issue(
-            "index",
-            index_name,
+    """Live indexes the ORM does not declare and that are not a renamed match.
+
+    An index owned by a backend sidecar is reported as such instead of as unexpected.
+    """
+    issues: list[ReconciliationIssue] = []
+    for index_name, index in inspection.actual_indexes.items():
+        if index_name in expected_indexes or index_name in renamed_actual_names:
+            continue
+        status, detail = _sidecar_notice(inspection, "index", index_name) or (
             Status.UNEXPECTED,
-            expected=None,
-            actual=", ".join(c for c in (index.get("column_names") or []) if c is not None),
-            detail="Index exists in the database but is not defined in ORM metadata.",
+            "Index exists in the database but is not defined in ORM metadata.",
         )
-        for index_name, index in inspection.actual_indexes.items()
-        if index_name not in expected_indexes and index_name not in renamed_actual_names
-    ]
+        issues.append(
+            inspection.issue(
+                "index",
+                index_name,
+                status,
+                expected=None,
+                actual=", ".join(c for c in (index.get("column_names") or []) if c is not None),
+                detail=detail,
+            )
+        )
+    return issues
 
 
 def _reconcile_indexes(inspection: _TableInspection) -> list[ReconciliationIssue]:
@@ -809,6 +859,7 @@ def reconcile_schema(
                     )
                 },
                 actual_indexes=_actual_indexes(inspector, table.table_name, target.physical_schema),
+                sidecars=engine_backends[target.bind].owned_sidecars(table.table_name),
             )
             table_issues = [
                 *_reconcile_columns(inspection),
