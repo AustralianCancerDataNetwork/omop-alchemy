@@ -7,6 +7,7 @@ from orm_loader.helpers import Base
 
 from omop_alchemy.cdm.base import (
     CDMTableBase,
+    IndexTier,
     ReferenceTable,
     cdm_table,
     merge_table_args,
@@ -24,6 +25,20 @@ class Concept_Relationship(ReferenceTable, CDMTableBase, InvalidReasonMixin, Bas
         omop_index(__tablename__, "concept_id_1", cluster=True),
         omop_index(__tablename__, "concept_id_2"),
         omop_index(__tablename__, "relationship_id"),
+        omop_index(
+            __tablename__,
+            "concept_id_1",
+            "relationship_id",
+            tier=IndexTier.OPTIONAL,
+            purpose="Lookups from a source concept by relationship, such as roots by Is a edges.",
+        ),
+        omop_index(
+            __tablename__,
+            "concept_id_2",
+            "relationship_id",
+            tier=IndexTier.OPTIONAL,
+            purpose="Walks down a relationship from the target concept, such as descendants by Is a.",
+        ),
     )
     concept_id_1: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.VOCAB, "concept.concept_id")), primary_key=True

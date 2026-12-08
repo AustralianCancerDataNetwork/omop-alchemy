@@ -68,7 +68,7 @@ Summarise ORM-managed OMOP tables present in the target database.
 Load Athena vocabulary CSVs from the configured source path into the target database. By default all vocabulary tables are loaded; use `--table` to restrict the load to one or more specific tables.
 
 !!! warning "Clustering"
-    `--bulk-mode` (default) drops all secondary indexes before loading and recreates them afterward. Physical table clustering is **not** run as part of the load. Use [`indexes cluster`](#indexes-cluster) as a separate step once the load completes and you have confirmed sufficient free disk space.
+    `--bulk-mode` (default) drops the default-tier secondary indexes before loading and recreates them afterward. Optional indexes you have enabled are left in place. Physical table clustering is **not** run as part of the load. Use [`indexes cluster`](#indexes-cluster) as a separate step once the load completes and you have confirmed sufficient free disk space.
 
 !!! tip "Single-table loads"
     When targeting a specific table with `--table`, consider passing `--no-bulk-mode` to avoid dropping and rebuilding indexes across all vocabulary tables for a single-file update.

@@ -1772,3 +1772,86 @@ def test_render_index_results_keeps_the_status_whole_at_80_columns():
     output.print(render_index_results([_index_result(IndexTier.OPTIONAL)]))
 
     assert "PLANNED" in output.export_text()
+
+
+# ── Vocabulary composite indexes ───────────────────────────────────────────────
+
+ANCESTOR_LEVEL_INDEX = omop_index_name(
+    "concept_ancestor", "ancestor_concept_id", "min_levels_of_separation"
+)
+DESCENDANT_LEVEL_INDEX = omop_index_name(
+    "concept_ancestor", "descendant_concept_id", "min_levels_of_separation"
+)
+RELATIONSHIP_SOURCE_INDEX = omop_index_name(
+    "concept_relationship", "concept_id_1", "relationship_id"
+)
+RELATIONSHIP_TARGET_INDEX = omop_index_name(
+    "concept_relationship", "concept_id_2", "relationship_id"
+)
+
+
+_COMPOSITE_INDEXES = {
+    ANCESTOR_LEVEL_INDEX,
+    DESCENDANT_LEVEL_INDEX,
+    RELATIONSHIP_SOURCE_INDEX,
+    RELATIONSHIP_TARGET_INDEX,
+}
+
+
+def _live_indexes(engine, table_name: str) -> set[str]:
+    schema = physical_schema_of(engine, schema_tag=Role.VOCAB)
+    return {index["name"] for index in sa.inspect(engine).get_indexes(table_name, schema=schema)}
+
+
+def test_concept_ancestor_composites_are_default_and_relationship_composites_optional(
+    indexed_engine,
+):
+    ancestor = _live_indexes(indexed_engine, "concept_ancestor")
+    relationship = _live_indexes(indexed_engine, "concept_relationship")
+
+    assert {ANCESTOR_LEVEL_INDEX, DESCENDANT_LEVEL_INDEX} <= ancestor
+    assert {RELATIONSHIP_SOURCE_INDEX, RELATIONSHIP_TARGET_INDEX}.isdisjoint(relationship)
+
+
+def test_reconcile_reports_the_relationship_composites_as_optional(
+    indexed_engine, indexed_resolved
+):
+    report = reconcile_schema(
+        _index_context(indexed_engine, indexed_resolved), vocabulary_included=True
+    )
+
+    index_issues = {
+        issue.object_name: issue.status
+        for issue in report.issues
+        if issue.object_name in _COMPOSITE_INDEXES
+    }
+    assert index_issues == {
+        RELATIONSHIP_SOURCE_INDEX: Status.OPTIONAL,
+        RELATIONSHIP_TARGET_INDEX: Status.OPTIONAL,
+    }
+
+
+def test_enabling_the_optional_tier_creates_the_relationship_composites(
+    indexed_engine, indexed_resolved
+):
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    results = _manage_indexes(
+        context,
+        enable=True,
+        vocabulary_only=True,
+        selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL})),
+    )
+
+    assert {result.index_name for result in results} == {
+        RELATIONSHIP_SOURCE_INDEX,
+        RELATIONSHIP_TARGET_INDEX,
+    }
+    assert {RELATIONSHIP_SOURCE_INDEX, RELATIONSHIP_TARGET_INDEX} <= _live_indexes(
+        indexed_engine, "concept_relationship"
+    )
+    assert not [
+        issue
+        for issue in reconcile_schema(context, vocabulary_included=True).issues
+        if issue.object_name in _COMPOSITE_INDEXES
+    ]
