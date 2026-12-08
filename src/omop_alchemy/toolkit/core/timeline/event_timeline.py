@@ -393,10 +393,35 @@ class Person_Timeline(Person):
             key=lambda e: e.event_time.start,
         )
 
-    def to_json(self) -> list[str]:  # ty: ignore[invalid-method-override]
-        """Return one JSON string per event, in timeline order.
+    def to_dict(
+        self,
+        *,
+        include_nulls: bool = False,
+        only: set[str] | None = None,
+        exclude: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Return the person's columns plus a ``timeline`` key.
 
-        The return type differs from the single-string ``to_json`` of the serialisable
-        table interface this class inherits.
+        ``timeline`` holds each event's ``to_dict()`` in timeline order and is
+        only read from the database when it is kept. ``only`` and ``exclude``
+        apply to the top-level keys, so ``exclude={"timeline"}`` skips the
+        events. ``to_json`` serialises this dictionary.
+
+        Parameters
+        ----------
+        include_nulls : bool, default False
+            Whether to include person columns whose value is ``None``.
+        only : set[str], optional
+            Top-level keys to keep.
+        exclude : set[str], optional
+            Top-level keys to drop.
+
+        Returns
+        -------
+        dict[str, Any]
+            The person's columns and, unless filtered out, ``timeline``.
         """
-        return [e.to_json() for e in self.timeline]
+        data = super().to_dict(include_nulls=include_nulls, only=only, exclude=exclude)
+        if (not only or "timeline" in only) and not (exclude and "timeline" in exclude):
+            data["timeline"] = [e.to_dict() for e in self.timeline]
+        return data
