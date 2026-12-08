@@ -23,6 +23,7 @@ from omop_alchemy.cdm.model.clinical.condition_occurrence import Condition_Occur
 from omop_alchemy.cdm.model.vocabulary import Concept
 from omop_alchemy.cross_database import cdm_sessionmaker, filter_by_keys
 from omop_alchemy.toolkit.core.concepts import RuntimeConceptSetSpec, runtime_concept_predicate
+from omop_alchemy.toolkit.core.timeline import Person_Timeline
 
 from .conftest import SplitCDM, table_of
 
@@ -193,6 +194,18 @@ class TestFilterByKeys:
                 ).all()
                 == []
             )
+
+
+class TestLoadCohort:
+    def test_loads_a_cohort_larger_than_the_bind_limit(self, pg_split: SplitCDM):
+        _seed_conditions(pg_split, 3)
+        sessions = cdm_sessionmaker(
+            pg_split.resolved, primary=pg_split.primary, vocab=pg_split.vocab
+        )
+        with sessions() as session:
+            timelines = Person_Timeline.load_cohort(session, range(1, 70_001))
+            assert [t.person_id for t in timelines] == [1]
+            assert [event.event_id for event in timelines[0].events] == [1, 2, 3]
 
 
 MISSING_CONCEPT_ID = 999_999
