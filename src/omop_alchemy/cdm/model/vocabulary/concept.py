@@ -18,6 +18,7 @@ from orm_loader.helpers import Base
 
 from omop_alchemy.cdm.base import (
     CDMTableBase,
+    IndexTier,
     ReferenceContext,
     ReferenceTable,
     cdm_table,
@@ -50,6 +51,17 @@ class Concept(ReferenceTable, CDMTableBase, InvalidReasonMixin, Base):
             __tablename__,
             sa.func.lower(sa.column("concept_name")),
             name="ix_concept_concept_name_lower",
+        ),
+        omop_index(
+            __tablename__,
+            "concept_name",
+            name="ix_concept_concept_name_substring",
+            tier=IndexTier.OPTIONAL,
+            purpose="Prefix and substring search on concept names with ILIKE.",
+            dialects=("postgresql",),
+            extension="pg_trgm",
+            postgresql_using="gin",
+            postgresql_ops={"concept_name": "gin_trgm_ops"},
         ),
         omop_table_options(cluster_on=omop_primary_key_index_name("concept")),
     )
