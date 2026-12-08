@@ -35,9 +35,6 @@ class ConceptFilter:
         When ``True``, only concepts where ``Concept.is_valid`` is ``True``
         are returned (``invalid_reason`` is ``NULL``/blank/whitespace, i.e.
         not ``'D'`` or ``'U'``). Default ``False``.
-    limit : int, optional
-        Maximum number of rows to return. If not set, all matching rows are
-        returned.
     """
 
     concept_ids: tuple[int, ...] | None = None
@@ -46,11 +43,6 @@ class ConceptFilter:
     require_standard: bool = False
     include_classification: bool = False
     require_active: bool = False
-    limit: int | None = None
-
-    def __post_init__(self) -> None:
-        if self.limit is not None and self.limit <= 0:
-            raise ValueError(f"ConceptFilter.limit must be a positive integer, got {self.limit}.")
 
     def apply(self, query: sa.Select) -> sa.Select:
         """Apply filter constraints to a Select whose FROM clause includes Concept."""
@@ -75,9 +67,6 @@ class ConceptFilter:
         if self.require_active:
             query = query.where(Concept.is_valid_expr())
 
-        if self.limit is not None:
-            query = query.limit(self.limit)
-
         return query
 
     def is_empty(self) -> bool:
@@ -88,5 +77,4 @@ class ConceptFilter:
             and self.vocabularies is None
             and not self.require_standard
             and not self.require_active
-            and self.limit is None
         )

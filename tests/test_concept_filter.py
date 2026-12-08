@@ -174,19 +174,8 @@ class TestConceptFilterApply:
         assert 931001 in returned
         assert 931002 not in returned
 
-    def test_limit_is_applied(self):
-        query = sa.select(Concept.concept_id)
-        result = ConceptFilter(limit=5).apply(query)
-
-        assert "LIMIT" in str(result)
-
-    def test_negative_limit_raises(self):
-        with pytest.raises(ValueError, match="positive integer"):
-            ConceptFilter(limit=0)
-
     def test_is_empty(self):
         assert ConceptFilter().is_empty()
-        assert not ConceptFilter(limit=5).is_empty()
         assert not ConceptFilter(domains=("Drug",)).is_empty()
         assert not ConceptFilter(require_standard=True).is_empty()
         assert not ConceptFilter(require_active=True).is_empty()
