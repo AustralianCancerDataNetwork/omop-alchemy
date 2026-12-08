@@ -166,23 +166,26 @@ def test_fulltext_install_targets_the_configured_schema(scoped: ScopedTestSchema
 
 
 def test_sequence_reset_targets_the_configured_schema(scoped: ScopedTestSchema) -> None:
-    _create_missing_tables(
-        MaintenanceContext(
-            resolved=require_cdm(scoped.resolved), engine=scoped.engine, vocab_engine=scoped.engine
-        ),
-        vocabulary_included=True,
+    context = MaintenanceContext(
+        resolved=require_cdm(scoped.resolved), engine=scoped.engine, vocab_engine=scoped.engine
     )
-
-    results = {
-        r.table_name: r
-        for r in reset_model_sequences(
-            MaintenanceContext(
-                resolved=require_cdm(scoped.resolved),
-                engine=scoped.engine,
-                vocab_engine=scoped.engine,
+    _create_missing_tables(context, vocabulary_included=True)
+    schema = scoped.schemas[Role.PRIMARY]
+    with scoped.engine.begin() as conn:
+        # The person table as a database created before its key stopped being a serial.
+        conn.execute(
+            sa.text(
+                f'CREATE SEQUENCE "{schema}".person_person_id_seq OWNED BY "{schema}".person.person_id'
             )
         )
-    }
+        conn.execute(
+            sa.text(
+                f'ALTER TABLE "{schema}".person ALTER COLUMN person_id '
+                f"SET DEFAULT nextval('\"{schema}\".person_person_id_seq')"
+            )
+        )
+
+    results = {r.table_name: r for r in reset_model_sequences(context)}
     person_result = results["person"]
 
     assert person_result.status == Status.RESET
@@ -194,3 +197,15 @@ def test_sequence_reset_targets_the_configured_schema(scoped: ScopedTestSchema) 
             sa.text(f"SELECT nextval('{person_result.sequence_name}')")
         ).scalar_one()
     assert next_id == 1
+
+
+def test_new_tables_own_no_sequence(scoped: ScopedTestSchema) -> None:
+    context = MaintenanceContext(
+        resolved=require_cdm(scoped.resolved), engine=scoped.engine, vocab_engine=scoped.engine
+    )
+    _create_missing_tables(context, vocabulary_included=True)
+
+    results = reset_model_sequences(context)
+
+    assert results
+    assert {r.status for r in results} == {Status.SKIPPED}

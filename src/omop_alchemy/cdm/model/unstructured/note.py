@@ -37,7 +37,7 @@ class Note(CDMTableBase, Base, PersonScoped, HealthSystemContext):
         omop_index(__tablename__, "note_type_concept_id"),
         omop_index(__tablename__, "visit_occurrence_id"),
     )
-    note_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    note_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     note_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)
     note_datetime: so.Mapped[datetime | None] = so.mapped_column(
         sa.DateTime,

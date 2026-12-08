@@ -47,7 +47,7 @@ class Person(CDMTableBase, Base):
         omop_table_options(cluster_on=omop_primary_key_index_name("person")),
     )
 
-    person_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    person_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
 
     year_of_birth: so.Mapped[int] = required_int()
     month_of_birth: so.Mapped[int | None] = optional_int()

@@ -23,7 +23,7 @@ class Cohort_Definition(CDMTableBase, Base):
         omop_index(__tablename__, "subject_concept_id"),
     )
 
-    cohort_definition_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    cohort_definition_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
 
     cohort_definition_name: so.Mapped[str] = so.mapped_column(sa.String(255), nullable=False)
     cohort_definition_description: so.Mapped[str | None] = so.mapped_column(sa.Text, nullable=True)

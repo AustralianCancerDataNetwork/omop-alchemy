@@ -47,7 +47,7 @@ class Device_Exposure(
         omop_index(__tablename__, "visit_occurrence_id"),
     )
 
-    device_exposure_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    device_exposure_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
 
     device_exposure_start_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)
     device_exposure_end_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)

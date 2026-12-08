@@ -22,7 +22,7 @@ class Location(CDMTableBase, Base):
         omop_index(__tablename__, "country_concept_id"),
         omop_table_options(cluster_on=omop_primary_key_index_name("location")),
     )
-    location_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    location_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     address_1: so.Mapped[str | None] = so.mapped_column(sa.String(50), nullable=True)
     address_2: so.Mapped[str | None] = so.mapped_column(sa.String(50), nullable=True)
     city: so.Mapped[str | None] = so.mapped_column(sa.String(50), nullable=True)

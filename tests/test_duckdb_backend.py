@@ -35,6 +35,19 @@ def duckdb_person_table(fresh_duckdb_engine, fresh_duckdb_resolved):
     return fresh_duckdb_engine
 
 
+@pytest.fixture
+def duckdb_serial_person(duckdb_person_table):
+    """The person table as a database created before its key stopped being a serial."""
+    with duckdb_person_table.begin() as conn:
+        conn.execute(sa.text("CREATE SEQUENCE person_person_id_seq START 1"))
+        conn.execute(
+            sa.text(
+                "ALTER TABLE person ALTER COLUMN person_id SET DEFAULT nextval('person_person_id_seq')"
+            )
+        )
+    return duckdb_person_table
+
+
 @pytest.mark.duckdb
 @pytest.mark.db_dialect
 def test_duckdb_backend_analyze_table(duckdb_person_table):
@@ -75,9 +88,9 @@ def test_duckdb_backend_index_exists_roundtrip(duckdb_person_table):
 
 @pytest.mark.duckdb
 @pytest.mark.db_dialect
-def test_duckdb_backend_find_sequence_name(duckdb_person_table):
+def test_duckdb_backend_find_sequence_name(duckdb_serial_person):
     backend = DuckDBBackend()
-    with duckdb_person_table.connect() as conn:
+    with duckdb_serial_person.connect() as conn:
         sequence_name = backend.find_sequence_name(conn, "person", "person_id")
         assert sequence_name is not None
         assert "person_id_seq" in sequence_name
@@ -87,12 +100,19 @@ def test_duckdb_backend_find_sequence_name(duckdb_person_table):
 
 @pytest.mark.duckdb
 @pytest.mark.db_dialect
-def test_duckdb_backend_set_sequence_value_roundtrip(duckdb_person_table):
+def test_duckdb_new_tables_own_no_sequence(duckdb_person_table):
+    with duckdb_person_table.connect() as conn:
+        assert DuckDBBackend().find_sequence_name(conn, "person", "person_id") is None
+
+
+@pytest.mark.duckdb
+@pytest.mark.db_dialect
+def test_duckdb_backend_set_sequence_value_roundtrip(duckdb_serial_person):
     """set_sequence_value repoints person_id's DEFAULT at a sequence
     starting from the requested value, surviving the swap of the
     underlying sequence object."""
     backend = DuckDBBackend()
-    with duckdb_person_table.connect() as conn:
+    with duckdb_serial_person.connect() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO domain (domain_id, domain_name, domain_concept_id) VALUES ('x', 'x', 0)"
@@ -281,12 +301,12 @@ def test_duckdb_backend_truncate_table_batch_rejects_cascade(duckdb_person_table
 
 @pytest.mark.duckdb
 @pytest.mark.db_dialect
-def test_duckdb_backend_truncate_table_batch_restarts_identities(duckdb_person_table):
+def test_duckdb_backend_truncate_table_batch_restarts_identities(duckdb_serial_person):
     """restart_identities=True resets person_id's sequence back to its
     original START value, not just whatever MAX(person_id)+1 was before
     truncation."""
     backend = DuckDBBackend()
-    with duckdb_person_table.connect() as conn:
+    with duckdb_serial_person.connect() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO domain (domain_id, domain_name, domain_concept_id) VALUES ('x', 'x', 0)"

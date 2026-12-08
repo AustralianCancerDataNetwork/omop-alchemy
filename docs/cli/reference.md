@@ -102,6 +102,8 @@ Analyse selected ORM-managed tables to update planner statistics.
 
 Reset each owned sequence to MAX(pk) + 1 to prevent insert conflicts after bulk loads.
 
+Tables without an owned sequence are skipped. Tables created by `create-missing-tables` have none, because the CDM keys are supplied by the ETL or vocabulary files. The command applies to databases created earlier, where these keys are serial columns.
+
 | Flag | Type / Choices | Default | Description |
 |---|---|---|---|
 | `--vocab` / `--no-vocab` | bool | `False` | Include OMOP vocabulary tables in the selection. |

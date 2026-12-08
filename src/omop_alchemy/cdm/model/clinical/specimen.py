@@ -25,7 +25,7 @@ class Specimen(CDMTableBase, Base):
         omop_index(__tablename__, "specimen_concept_id"),
     )
 
-    specimen_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    specimen_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )
