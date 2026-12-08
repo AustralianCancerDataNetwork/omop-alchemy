@@ -34,6 +34,7 @@ from .cli_indexes import (
     _cluster_column_names,
     _cluster_target_name,
     _find_equivalent_index,
+    _find_equivalent_orm_index,
     _index_differences,
 )
 from .context import MaintenanceContext
@@ -603,8 +604,8 @@ def _reconcile_declared_indexes(
     for index_name, index in expected_indexes.items():
         if index_name not in inspection.actual_indexes:
             expected_columns = tuple(column.name for column in index.columns)
-            equivalent_name = _find_equivalent_index(
-                actual_index_list, expected_columns, bool(index.unique)
+            equivalent_name = _find_equivalent_orm_index(
+                actual_index_list, inspection.orm_index(index_name)
             )
             if equivalent_name is not None:
                 renamed_actual_names.add(equivalent_name)

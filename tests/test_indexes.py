@@ -1813,6 +1813,9 @@ def test_concept_ancestor_composites_are_default_and_relationship_composites_opt
     assert {RELATIONSHIP_SOURCE_INDEX, RELATIONSHIP_TARGET_INDEX}.isdisjoint(relationship)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
 def test_reconcile_reports_the_relationship_composites_as_optional(
     indexed_engine, indexed_resolved
 ):
@@ -1831,16 +1834,19 @@ def test_reconcile_reports_the_relationship_composites_as_optional(
     }
 
 
-def test_enabling_the_optional_tier_creates_the_relationship_composites(
-    indexed_engine, indexed_resolved
-):
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+def test_enabling_the_relationship_composites_creates_them(indexed_engine, indexed_resolved):
     context = _index_context(indexed_engine, indexed_resolved)
 
     results = _manage_indexes(
         context,
         enable=True,
         vocabulary_only=True,
-        selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL})),
+        selection=IndexSelection(
+            names=frozenset({RELATIONSHIP_SOURCE_INDEX, RELATIONSHIP_TARGET_INDEX})
+        ),
     )
 
     assert {result.index_name for result in results} == {
@@ -1855,3 +1861,154 @@ def test_enabling_the_optional_tier_creates_the_relationship_composites(
         for issue in reconcile_schema(context, vocabulary_included=True).issues
         if issue.object_name in _COMPOSITE_INDEXES
     ]
+
+
+# ── Substring search indexes ───────────────────────────────────────────────────
+
+CONCEPT_SUBSTRING_INDEX = "ix_concept_concept_name_substring"
+SYNONYM_SUBSTRING_INDEX = "ix_concept_synonym_concept_synonym_name_substring"
+_SUBSTRING_INDEXES = frozenset({CONCEPT_SUBSTRING_INDEX, SYNONYM_SUBSTRING_INDEX})
+_SUBSTRING_SELECTION = IndexSelection(names=_SUBSTRING_INDEXES)
+
+
+def test_substring_indexes_are_optional_and_not_created_with_the_tables(indexed_engine):
+    live = _live_indexes(indexed_engine, "concept") | _live_indexes(
+        indexed_engine, "concept_synonym"
+    )
+
+    assert _SUBSTRING_INDEXES.isdisjoint(live)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+def test_substring_indexes_are_declared_for_postgresql_with_pg_trgm(
+    indexed_engine, indexed_resolved
+):
+    listing = {
+        item.index_name: item
+        for item in collect_index_listing(
+            _index_context(indexed_engine, indexed_resolved),
+            vocabulary_included=True,
+            selection=_SUBSTRING_SELECTION,
+        )
+    }
+
+    assert set(listing) == _SUBSTRING_INDEXES
+    for item in listing.values():
+        assert (item.tier, item.status) == (IndexTier.OPTIONAL, Status.OPTIONAL)
+        assert item.requirements.startswith("postgresql, extension pg_trgm")
+        assert item.purpose
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+def test_substring_indexes_are_reported_as_optional_by_reconcile(indexed_engine, indexed_resolved):
+    report = reconcile_schema(
+        _index_context(indexed_engine, indexed_resolved), vocabulary_included=True
+    )
+
+    statuses = {
+        issue.object_name: issue.status
+        for issue in report.issues
+        if issue.object_name in _SUBSTRING_INDEXES
+    }
+    assert statuses == dict.fromkeys(_SUBSTRING_INDEXES, Status.OPTIONAL)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+@pytest.mark.parametrize("dialect", ["sqlite", "duckdb"])
+def test_enabling_the_substring_indexes_is_blocked_outside_postgresql(
+    dialect, request, indexed_engine, indexed_resolved
+):
+    if indexed_engine.dialect.name != dialect:
+        pytest.skip(f"Needs {dialect}.")
+
+    results = _manage_indexes(
+        _index_context(indexed_engine, indexed_resolved),
+        enable=True,
+        vocabulary_only=True,
+        selection=_SUBSTRING_SELECTION,
+    )
+
+    assert {result.status for result in results} == {Status.BLOCKED}
+    assert all("dialect postgresql" in result.detail for result in results)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+def test_a_plain_btree_index_is_not_taken_for_the_substring_index(indexed_engine, indexed_resolved):
+    with indexed_engine.begin() as connection:
+        schema = physical_schema_of(connection, schema_tag=Role.VOCAB)
+        connection.exec_driver_sql(
+            f"CREATE INDEX idx_concept_name_btree ON "
+            f"{qualified(connection, 'concept', physical_schema=schema)} (concept_name)"
+        )
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    listing = {
+        item.index_name: item
+        for item in collect_index_listing(
+            context, vocabulary_included=True, selection=_SUBSTRING_SELECTION
+        )
+    }
+    assert listing[CONCEPT_SUBSTRING_INDEX].status == Status.OPTIONAL
+    assert listing[CONCEPT_SUBSTRING_INDEX].physical_name is None
+
+    results = _manage_indexes(
+        context, enable=False, vocabulary_only=True, selection=_SUBSTRING_SELECTION
+    )
+
+    assert Status.CAPTURED not in {result.status for result in results}
+    assert "idx_concept_name_btree" in _live_indexes(indexed_engine, "concept")
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning"
+)
+def test_substring_indexes_are_created_and_used_on_postgresql(indexed_engine, indexed_resolved):
+    if indexed_engine.dialect.name != "postgresql":
+        pytest.skip("Needs PostgreSQL.")
+    with indexed_engine.begin() as connection:
+        connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public")
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    results = _manage_indexes(
+        context, enable=True, vocabulary_only=True, selection=_SUBSTRING_SELECTION
+    )
+
+    assert {result.index_name for result in results} == _SUBSTRING_INDEXES
+    assert {result.status for result in results} == {Status.APPLIED}
+    assert _live_indexes(indexed_engine, "concept") >= {CONCEPT_SUBSTRING_INDEX}
+    assert _live_indexes(indexed_engine, "concept_synonym") >= {SYNONYM_SUBSTRING_INDEX}
+    assert not [
+        issue
+        for issue in reconcile_schema(context, vocabulary_included=True).issues
+        if issue.object_name in _SUBSTRING_INDEXES
+    ]
+    assert (
+        _manage_indexes(
+            context,
+            enable=True,
+            replace=True,
+            vocabulary_only=True,
+            selection=_SUBSTRING_SELECTION,
+        )
+        == []
+    )
+
+    schema = physical_schema_of(indexed_engine, schema_tag=Role.VOCAB)
+    with indexed_engine.begin() as connection:
+        connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
+        plan = "\n".join(
+            row[0]
+            for row in connection.exec_driver_sql(
+                f"EXPLAIN SELECT concept_name FROM {qualified(connection, 'concept', physical_schema=schema)} "
+                "WHERE concept_name ILIKE '%%diabetes%%'"
+            )
+        )
+    assert CONCEPT_SUBSTRING_INDEX in plan

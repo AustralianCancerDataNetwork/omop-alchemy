@@ -172,6 +172,25 @@ def _find_equivalent_index(
     return None
 
 
+def _find_equivalent_orm_index(
+    existing_indexes: Sequence[Mapping[str, Any]], index: sa.Index
+) -> str | None:
+    """Find a plain existing index that can stand in for an ORM index.
+
+    An ORM index with a partial predicate or a non-btree access method has no plain
+    equivalent, since a btree index on the same columns serves different queries.
+    """
+    using = _dialect_option(index.dialect_kwargs, "using")
+    is_plain = _dialect_option(index.dialect_kwargs, "where") is None and (
+        using is None or str(using).lower() == "btree"
+    )
+    if not is_plain:
+        return None
+    return _find_equivalent_index(
+        existing_indexes, tuple(column.name for column in index.columns), bool(index.unique)
+    )
+
+
 def _find_shape_conflict(
     existing_indexes: Sequence[Mapping[str, Any]],
     column_names: tuple[str, ...],
@@ -881,7 +900,7 @@ def collect_index_targets(
             if metadata_index.name in existing_index_names:
                 physical_name = str(metadata_index.name)
             else:
-                equivalent_name = _find_equivalent_index(existing_indexes, column_names, unique)
+                equivalent_name = _find_equivalent_orm_index(existing_indexes, metadata_index)
                 if equivalent_name is None:
                     continue
                 physical_name = equivalent_name
@@ -998,7 +1017,7 @@ def collect_index_listing(
                     )
                     status = Status.MISMATCH if differs else Status.MATCHED
                 else:
-                    physical_name = _find_equivalent_index(existing_indexes, column_names, unique)
+                    physical_name = _find_equivalent_orm_index(existing_indexes, index)
                     if physical_name is not None:
                         status = Status.RENAMED
                     elif index_tier(index) is IndexTier.OPTIONAL:
@@ -1197,8 +1216,8 @@ def _manage_indexes(
                         existed_before_drop = exists
                     if not existed_before_drop:
                         # Index under a different naming scheme than ours
-                        equivalent_name = _find_equivalent_index(
-                            existing_indexes, column_names, unique
+                        equivalent_name = _find_equivalent_orm_index(
+                            existing_indexes, metadata_index
                         )
                         if equivalent_name is not None:
                             if not dry_run:
@@ -1311,8 +1330,8 @@ def _manage_indexes(
                             physical_name=restored_name,
                         )
                     else:
-                        equivalent_name = _find_equivalent_index(
-                            existing_indexes, column_names, unique
+                        equivalent_name = _find_equivalent_orm_index(
+                            existing_indexes, metadata_index
                         )
                         if equivalent_name is not None:
                             outcome = _IndexOutcome(
