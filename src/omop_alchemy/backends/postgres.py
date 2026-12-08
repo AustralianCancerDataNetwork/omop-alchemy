@@ -10,7 +10,7 @@ from oa_configurator import Dialect, Role, physical_schema_of, qualified
 from sqlalchemy.dialects.postgresql import REGCONFIG, TSVECTOR
 from sqlalchemy.sql import func
 
-from .base import Backend, FullTextError, FullTextTargetConfig
+from .base import Backend, FullTextError, FullTextTargetConfig, SidecarConfig
 
 _STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 _TEXTLIKE_CAST = re.compile(r"::(?:text|varchar|character varying|bpchar|char)\b", re.IGNORECASE)
@@ -278,6 +278,19 @@ class PostgresBackend(Backend):
                 vector_column_name="concept_synonym_name_tsvector",
                 index_name="idx_gin_concept_synonym_name_tsvector",
             ),
+        )
+
+    def owned_sidecars(self, table_name: str) -> tuple[SidecarConfig, ...]:
+        return tuple(
+            SidecarConfig(
+                table_name=config.table_name,
+                column_name=config.vector_column_name,
+                index_name=config.index_name,
+                feature="Full-text search",
+                setup_hint="omop-alchemy fulltext install",
+            )
+            for config in self.fulltext_targets
+            if config.table_name == table_name
         )
 
     def fulltext_vector_column(

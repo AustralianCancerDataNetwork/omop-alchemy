@@ -350,7 +350,7 @@ def render_reconciliation_issues(issues: Iterable[ReconciliationIssue]) -> Rende
 def render_reconciliation_summary(report: SchemaReconciliationReport) -> Panel:
     """Summarize a reconciliation report: table match/drift counts, plus a
     per-status breakdown of blocking issues (Missing/Unexpected/Mismatch).
-    Renamed is shown separately since it's informational, not drift.
+    Renamed and Optional are shown separately since they are informational, not drift.
     """
     from ._cli_utils import Status
     from .cli_schema_reconcile import is_blocking_issue
@@ -364,6 +364,7 @@ def render_reconciliation_summary(report: SchemaReconciliationReport) -> Panel:
     issues_unexpected = sum(issue.status == Status.UNEXPECTED for issue in blocking_issues)
     issues_mismatch = sum(issue.status == Status.MISMATCH for issue in blocking_issues)
     renamed_count = sum(issue.status == Status.RENAMED for issue in report.issues)
+    optional_count = sum(issue.status == Status.OPTIONAL for issue in report.issues)
 
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style="bold cyan")
@@ -385,6 +386,8 @@ def render_reconciliation_summary(report: SchemaReconciliationReport) -> Panel:
         grid.add_row(Status.MISMATCH.value.capitalize(), str(issues_mismatch))
     if renamed_count:
         grid.add_row(Status.RENAMED.value.capitalize(), str(renamed_count))
+    if optional_count:
+        grid.add_row(Status.OPTIONAL.value.capitalize(), str(optional_count))
     grid.add_row(
         "Summary",
         "Schema drift detected."

@@ -13,6 +13,8 @@ from typer.testing import CliRunner
 from omop_alchemy.backends import (
     CONCEPT_NAME_TSVECTOR_COLUMN,
     CONCEPT_SYNONYM_NAME_TSVECTOR_COLUMN,
+    PostgresBackend,
+    SQLiteBackend,
 )
 from omop_alchemy.cdm.model.vocabulary.concept import Concept
 from omop_alchemy.cdm.model.vocabulary.concept_synonym import Concept_Synonym
@@ -92,6 +94,19 @@ class _FakeEngine:
 
     def begin(self) -> _FakeBegin:
         return _FakeBegin(self.connection)
+
+
+def test_postgres_owns_a_sidecar_per_fulltext_target():
+    (sidecar,) = PostgresBackend().owned_sidecars("concept")
+
+    assert sidecar.column_name == CONCEPT_NAME_TSVECTOR_COLUMN
+    assert sidecar.index_name == "idx_gin_concept_name_tsvector"
+    assert sidecar.setup_hint == "omop-alchemy fulltext install"
+    assert PostgresBackend().owned_sidecars("person") == ()
+
+
+def test_backends_without_fulltext_own_no_sidecars():
+    assert SQLiteBackend().owned_sidecars("concept") == ()
 
 
 def test_install_fulltext_columns_builds_postgresql_ddl_without_touching_orm_metadata():
