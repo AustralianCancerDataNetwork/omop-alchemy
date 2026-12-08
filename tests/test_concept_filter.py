@@ -1,6 +1,7 @@
-"""Tests for ConceptFilter.apply(), the shared CDM concept-table WHERE/LIMIT builder."""
+"""Tests for ConceptFilter, the shared CDM concept-table WHERE builder."""
 
 from datetime import date
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -182,6 +183,83 @@ class TestConceptFilterApply:
         # include_classification widens require_standard rather than
         # constraining on its own, so it must not make a filter non-empty.
         assert ConceptFilter(include_classification=True).is_empty()
+
+
+def _lenient_filter(**fields: Any) -> ConceptFilter:
+    """Build a filter from values the field annotations do not allow."""
+    return ConceptFilter(**fields)
+
+
+class TestConceptFilterNormalisation:
+    @pytest.mark.parametrize(
+        "field, given, expected",
+        [
+            ("vocabularies", ("SNOMED", "LOINC"), ("LOINC", "SNOMED")),
+            ("domains", ("Drug", "Condition", "Drug"), ("Condition", "Drug")),
+            ("concept_ids", (3, 1, 2, 3), (1, 2, 3)),
+        ],
+    )
+    def test_tuples_become_sorted_without_duplicates(self, field, given, expected):
+        assert getattr(ConceptFilter(**{field: given}), field) == expected
+
+    def test_equal_filters_compare_and_hash_equal(self):
+        a = ConceptFilter(vocabularies=("SNOMED", "LOINC"), concept_ids=(2, 1))
+        b = ConceptFilter(vocabularies=("LOINC", "SNOMED", "LOINC"), concept_ids=(1, 2, 2))
+
+        assert a == b
+        assert hash(a) == hash(b)
+        assert {a: "cached"}[b] == "cached"
+
+    def test_unset_fields_stay_none_and_empty_ones_stay_empty(self):
+        f = ConceptFilter(domains=())
+
+        assert f.vocabularies is None
+        assert f.domains == ()
+        assert not f.is_empty()
+
+    def test_empty_tuple_matches_no_concepts(self, session):
+        query = ConceptFilter(domains=()).apply(sa.select(Concept.concept_id))
+
+        assert session.scalars(query).all() == []
+
+    def test_equivalent_filters_build_the_same_statement(self):
+        query = sa.select(Concept.concept_id)
+        a = ConceptFilter(vocabularies=("SNOMED", "LOINC")).apply(query)
+        b = ConceptFilter(vocabularies=("LOINC", "SNOMED", "SNOMED")).apply(query)
+
+        assert a.compile().params == b.compile().params
+
+    @pytest.mark.parametrize("field", ["concept_ids", "domains", "vocabularies"])
+    @pytest.mark.parametrize(
+        "given",
+        ["SNOMED", b"ab", {"SNOMED": 1}, 5, range(3), (n for n in (1, 2)), ["SNOMED"], {"SNOMED"}],
+        ids=["str", "bytes", "dict", "int", "range", "generator", "list", "set"],
+    )
+    def test_anything_but_a_tuple_is_rejected(self, field, given):
+        with pytest.raises(TypeError, match=f"{field} must be a tuple"):
+            _lenient_filter(**{field: given})
+
+    @pytest.mark.parametrize(
+        "given",
+        [("1", "2"), (1.5,), (1.0,), (True,), (None,), ((1,),), (1, "a")],
+        ids=["str", "float", "whole float", "bool", "none", "tuple", "mixed"],
+    )
+    def test_concept_ids_must_be_integers(self, given):
+        with pytest.raises(TypeError, match="concept_ids must contain integers"):
+            _lenient_filter(concept_ids=given)
+
+    @pytest.mark.parametrize("field", ["domains", "vocabularies"])
+    @pytest.mark.parametrize("given", [(1,), (None,), (b"Drug",), (("Drug",),), ("Drug", 1)])
+    def test_names_must_be_strings(self, field, given):
+        with pytest.raises(TypeError, match=f"{field} must contain strings"):
+            _lenient_filter(**{field: given})
+
+    def test_integer_types_are_stored_as_plain_ints(self):
+        numpy = pytest.importorskip("numpy")
+        f = _lenient_filter(concept_ids=(numpy.int64(2), numpy.int32(1), 2))
+
+        assert f.concept_ids == (1, 2)
+        assert all(type(n) is int for n in f.concept_ids)
 
 
 class TestNormalisedFlagExpr:
