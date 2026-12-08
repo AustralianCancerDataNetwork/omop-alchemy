@@ -1,3 +1,5 @@
+from typing import cast
+
 import pytest
 import sqlalchemy as sa
 from oa_configurator import (
@@ -16,16 +18,29 @@ from oa_configurator.testing import (
     resolve_with_role_schemas,
     scoped_test_schema,
 )
+from rich.console import Console
 from typer.testing import CliRunner
 
 from omop_alchemy.backends.sqlite import SQLiteBackend
-from omop_alchemy.cdm.base.indexing import OMOP_CLUSTER_INDEX_INFO_KEY, omop_index_name
+from omop_alchemy.cdm.base.indexing import (
+    OMOP_CLUSTER_INDEX_INFO_KEY,
+    IndexRequirements,
+    IndexTier,
+    index_purpose,
+    index_requirements,
+    index_tier,
+    omop_index,
+    omop_index_name,
+)
+from omop_alchemy.cdm.model.clinical.person import Person
 from omop_alchemy.config import MAINTENANCE_SCHEMA, create_cdm_engines
 from omop_alchemy.maintenance._cli_utils import Status
 from omop_alchemy.maintenance.cli import app
 from omop_alchemy.maintenance.cli_indexes import (
     _DROPPED_INDEXES_TABLE_NAME,
     IndexManagementResult,
+    IndexSelection,
+    UnknownIndexError,
     _cluster_target_name,
     _describe_shape_conflict,
     _find_equivalent_index,
@@ -35,17 +50,19 @@ from omop_alchemy.maintenance.cli_indexes import (
     _record_captured_index,
     _resolve_physical_cluster_name,
     _schema_metadata_indexes,
+    collect_index_listing,
     collect_index_targets,
     get_bookkeeping_schema,
 )
 from omop_alchemy.maintenance.cli_schema import _create_missing_tables
+from omop_alchemy.maintenance.cli_schema_reconcile import is_blocking_issue, reconcile_schema
 from omop_alchemy.maintenance.context import MaintenanceContext
 from omop_alchemy.maintenance.tables import (
     TableCategory,
     collect_maintenance_tables,
     select_omop_tables,
 )
-from omop_alchemy.maintenance.ui import render_index_summary
+from omop_alchemy.maintenance.ui import render_index_listing, render_index_summary
 from tests.conftest import require_cdm
 
 runner = CliRunner()
@@ -474,9 +491,11 @@ def test_disable_indexes_cli_invokes_management(monkeypatch):
         db_schema: str | None = None,
         vocabulary_included: bool = False,
         dry_run: bool = False,
+        selection: IndexSelection | None = None,
         resolved: object = None,
     ) -> list[IndexManagementResult]:
         calls["engine"] = engine
+        calls["selection"] = selection
         calls["enable"] = enable
         calls["db_schema"] = db_schema
         calls["vocabulary_included"] = vocabulary_included
@@ -517,6 +536,7 @@ def test_disable_indexes_cli_invokes_management(monkeypatch):
     assert "disable" in result.stdout
     assert "PLANNED" in result.stdout
     assert "Planned disable on 1 metadata operation(s)." in result.stdout
+    assert calls["selection"] == IndexSelection()
 
 
 def test_enable_indexes_cli_no_cluster_flag_passes_through(monkeypatch):
@@ -542,8 +562,12 @@ def test_enable_indexes_cli_no_cluster_flag_passes_through(monkeypatch):
         vocabulary_included: bool = False,
         dry_run: bool = False,
         cluster: bool = True,
+        selection: IndexSelection | None = None,
+        replace: bool = False,
         resolved: object = None,
     ) -> list[IndexManagementResult]:
+        calls["selection"] = selection
+        calls["replace"] = replace
         calls["enable"] = enable
         calls["vocabulary_included"] = vocabulary_included
         calls["dry_run"] = dry_run
@@ -575,11 +599,20 @@ def test_enable_indexes_cli_no_cluster_flag_passes_through(monkeypatch):
             "indexes",
             "enable",
             "--no-cluster",
+            "--tier",
+            "optional",
+            "--name",
+            "ix_person_example",
+            "--replace",
             "--dry-run",
         ],
     )
 
     assert result.exit_code == 0
+    assert calls["selection"] == IndexSelection(
+        tiers=frozenset({IndexTier.OPTIONAL}), names=frozenset({"ix_person_example"})
+    )
+    assert calls["replace"] is True
     assert calls["cluster"] is False
     assert calls["enable"] is True
     assert calls["dry_run"] is True
@@ -1292,3 +1325,450 @@ def test_render_reconciliation_summary_treats_renamed_only_as_matched():
     assert "matches ORM metadata" in text
     assert "drift detected" not in text.lower()
     assert "Renamed" in text
+
+
+# ── Index tiers ────────────────────────────────────────────────────────────────
+
+OPTIONAL_PERSON_INDEX = "ix_person_year_of_birth_optional"
+
+
+@pytest.fixture
+def add_optional_index():
+    """Factory attaching an optional index to the person table for one test.
+
+    Request it before the engine fixture so the index exists when the tables are created.
+    """
+    table = cast(sa.Table, Person.__table__)
+    added: list[sa.Index] = []
+
+    def add(*columns: str, name: str = OPTIONAL_PERSON_INDEX, **kwargs) -> sa.Index:
+        kwargs.setdefault("purpose", "Test index.")
+        index = omop_index(
+            "person",
+            *(table.c[column] for column in columns),
+            name=name,
+            tier=IndexTier.OPTIONAL,
+            **kwargs,
+        )
+        added.append(index)
+        return index
+
+    yield add
+    for index in added:
+        table.indexes.discard(index)
+
+
+def _index_context(engine, resolved) -> MaintenanceContext:
+    return MaintenanceContext(resolved=resolved, engine=engine, vocab_engine=engine)
+
+
+def _live_person_indexes(engine) -> set[str]:
+    schema = physical_schema_of(engine, schema_tag=Role.PRIMARY)
+    return {index["name"] for index in sa.inspect(engine).get_indexes("person", schema=schema)}
+
+
+def _redefine_live_person_index(engine, index_name: str, columns: str) -> None:
+    """Replace a live person index with one of the same name over *columns*."""
+    with engine.begin() as connection:
+        schema = physical_schema_of(connection, schema_tag=Role.PRIMARY)
+        connection.exec_driver_sql(
+            f"DROP INDEX {qualified(connection, index_name, physical_schema=schema)}"
+        )
+        connection.exec_driver_sql(
+            f"CREATE INDEX {index_name} ON "
+            f"{qualified(connection, 'person', physical_schema=schema)} ({columns})"
+        )
+
+
+def test_omop_index_defaults_to_the_default_tier():
+    index = omop_index("person", "gender_concept_id")
+
+    assert index_tier(index) is IndexTier.DEFAULT
+    assert index_purpose(index) is None
+    assert index_requirements(index) == IndexRequirements()
+
+
+def test_omop_index_stores_optional_metadata():
+    index = omop_index(
+        "concept",
+        "concept_name",
+        tier=IndexTier.OPTIONAL,
+        purpose="Substring search.",
+        dialects=("postgresql",),
+        extension="pg_trgm",
+    )
+
+    assert index_tier(index) is IndexTier.OPTIONAL
+    assert index_purpose(index) == "Substring search."
+    assert index_requirements(index) == IndexRequirements(("postgresql",), "pg_trgm")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tier": IndexTier.OPTIONAL},
+        {"tier": IndexTier.OPTIONAL, "purpose": "x", "cluster": True},
+        {"purpose": "x"},
+        {"dialects": ("postgresql",)},
+        {"extension": "pg_trgm"},
+    ],
+)
+def test_omop_index_rejects_inconsistent_tier_arguments(kwargs):
+    with pytest.raises(ValueError):
+        omop_index("person", "gender_concept_id", **kwargs)
+
+
+def test_create_all_skips_optional_indexes(add_optional_index, indexed_engine):
+    add_optional_index("year_of_birth")
+
+    live = _live_person_indexes(indexed_engine)
+
+    assert PERSON_GENDER_INDEX in live
+    assert OPTIONAL_PERSON_INDEX not in live
+
+
+def test_enable_creates_only_the_default_tier_by_default(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    results = _manage_indexes(context, enable=True)
+
+    assert OPTIONAL_PERSON_INDEX not in {result.index_name for result in results}
+    assert OPTIONAL_PERSON_INDEX not in _live_person_indexes(indexed_engine)
+
+
+def test_enable_creates_optional_index_by_tier_and_name(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    add_optional_index("month_of_birth", name="ix_person_month_optional")
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    by_tier = _manage_indexes(
+        context, enable=True, selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL}))
+    )
+    assert {result.index_name for result in by_tier} == {
+        OPTIONAL_PERSON_INDEX,
+        "ix_person_month_optional",
+    }
+    assert {result.tier for result in by_tier} == {IndexTier.OPTIONAL}
+    assert {result.status for result in by_tier} == {Status.APPLIED}
+    assert {OPTIONAL_PERSON_INDEX, "ix_person_month_optional"} <= _live_person_indexes(
+        indexed_engine
+    )
+
+    again = _manage_indexes(
+        context, enable=True, selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL}))
+    )
+    assert again == []
+
+    _manage_indexes(
+        context,
+        enable=False,
+        selection=IndexSelection(names=frozenset({"ix_person_month_optional"})),
+    )
+    live = _live_person_indexes(indexed_engine)
+    assert "ix_person_month_optional" not in live
+    assert OPTIONAL_PERSON_INDEX in live
+
+
+def test_enable_by_name_does_not_cluster(add_optional_index, indexed_engine, indexed_resolved):
+    add_optional_index("year_of_birth")
+
+    results = _manage_indexes(
+        _index_context(indexed_engine, indexed_resolved),
+        enable=True,
+        selection=IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX})),
+    )
+
+    assert [result.operation for result in results] == ["index"]
+
+
+def test_disable_leaves_optional_indexes_by_default(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    context = _index_context(indexed_engine, indexed_resolved)
+    _manage_indexes(
+        context, enable=True, selection=IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX}))
+    )
+
+    _manage_indexes(context, enable=False)
+
+    live = _live_person_indexes(indexed_engine)
+    assert OPTIONAL_PERSON_INDEX in live
+    assert PERSON_GENDER_INDEX not in live
+
+
+def test_unknown_index_name_raises(indexed_engine, indexed_resolved):
+    with pytest.raises(UnknownIndexError, match="ix_nothing"):
+        _manage_indexes(
+            _index_context(indexed_engine, indexed_resolved),
+            enable=True,
+            selection=IndexSelection(names=frozenset({"ix_nothing"})),
+        )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"dialects": ("no-such-dialect",)}, "dialect no-such-dialect"),
+        ({"extension": "omop_no_such_extension"}, "extension omop_no_such_extension"),
+    ],
+)
+def test_enable_blocks_an_optional_index_with_unmet_requirements(
+    add_optional_index, indexed_engine, indexed_resolved, kwargs, expected
+):
+    add_optional_index("year_of_birth", **kwargs)
+
+    results = _manage_indexes(
+        _index_context(indexed_engine, indexed_resolved),
+        enable=True,
+        selection=IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX})),
+    )
+
+    (result,) = results
+    assert result.status == Status.BLOCKED
+    assert expected in result.detail
+    assert OPTIONAL_PERSON_INDEX not in _live_person_indexes(indexed_engine)
+
+
+def test_reconcile_reports_an_absent_optional_index_as_optional(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    def optional_issues():
+        return [
+            issue
+            for issue in reconcile_schema(context).issues
+            if issue.object_name == OPTIONAL_PERSON_INDEX
+        ]
+
+    (absent,) = optional_issues()
+    assert absent.status == Status.OPTIONAL
+    assert not is_blocking_issue(absent)
+    assert f"indexes enable --name {OPTIONAL_PERSON_INDEX}" in absent.detail
+
+    _manage_indexes(
+        context, enable=True, selection=IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX}))
+    )
+
+    assert optional_issues() == []
+
+
+def test_replace_rebuilds_an_index_whose_definition_differs(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    context = _index_context(indexed_engine, indexed_resolved)
+    selection = IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX}))
+    _manage_indexes(context, enable=True, selection=selection)
+    _redefine_live_person_index(indexed_engine, OPTIONAL_PERSON_INDEX, "month_of_birth")
+
+    drift = [
+        issue
+        for issue in reconcile_schema(context).issues
+        if issue.object_name == OPTIONAL_PERSON_INDEX
+    ]
+    assert [issue.status for issue in drift] == [Status.MISMATCH]
+    assert "indexes enable --replace" in drift[0].detail
+
+    assert _manage_indexes(context, enable=True, selection=selection) == []
+
+    (planned,) = _manage_indexes(
+        context, enable=True, selection=selection, replace=True, dry_run=True
+    )
+    assert planned.status == Status.PLANNED
+    assert "rebuilt: columns differ" in planned.detail
+    still_drifted = [
+        issue
+        for issue in reconcile_schema(context).issues
+        if issue.object_name == OPTIONAL_PERSON_INDEX
+    ]
+    assert len(still_drifted) == 1
+
+    (rebuilt,) = _manage_indexes(context, enable=True, selection=selection, replace=True)
+    assert rebuilt.status == Status.APPLIED
+    assert [
+        issue
+        for issue in reconcile_schema(context).issues
+        if issue.object_name == OPTIONAL_PERSON_INDEX
+    ] == []
+
+    assert _manage_indexes(context, enable=True, selection=selection, replace=True) == []
+
+
+def test_replace_rebuilds_a_default_index_too(indexed_engine, indexed_resolved):
+    context = _index_context(indexed_engine, indexed_resolved)
+    _redefine_live_person_index(indexed_engine, PERSON_GENDER_INDEX, "year_of_birth")
+
+    results = _manage_indexes(
+        context,
+        enable=True,
+        replace=True,
+        cluster=False,
+        selection=IndexSelection(names=frozenset({PERSON_GENDER_INDEX})),
+    )
+
+    assert [result.index_name for result in results] == [PERSON_GENDER_INDEX]
+    assert not [
+        issue
+        for issue in reconcile_schema(context).issues
+        if issue.object_name == PERSON_GENDER_INDEX
+    ]
+
+
+def test_replace_compares_the_partial_predicate(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    if indexed_engine.dialect.name == "duckdb":
+        pytest.skip("DuckDB has no partial indexes.")
+    add_optional_index(
+        "year_of_birth",
+        postgresql_where=sa.text("year_of_birth > 1900"),
+        sqlite_where=sa.text("year_of_birth > 1900"),
+    )
+    context = _index_context(indexed_engine, indexed_resolved)
+    selection = IndexSelection(names=frozenset({OPTIONAL_PERSON_INDEX}))
+
+    _manage_indexes(context, enable=True, selection=selection)
+
+    assert _manage_indexes(context, enable=True, selection=selection, replace=True) == []
+
+    _redefine_live_person_index(indexed_engine, OPTIONAL_PERSON_INDEX, "year_of_birth")
+    (rebuilt,) = _manage_indexes(context, enable=True, selection=selection, replace=True)
+    assert "WHERE predicate differs" in rebuilt.detail
+    assert _manage_indexes(context, enable=True, selection=selection, replace=True) == []
+
+
+def test_index_listing_reports_tier_state_and_requirements(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth", extension="omop_no_such_extension")
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    def listing(index_name: str):
+        (entry,) = [
+            item for item in collect_index_listing(context) if item.index_name == index_name
+        ]
+        return entry
+
+    default = listing(PERSON_GENDER_INDEX)
+    assert (default.tier, default.status) == (IndexTier.DEFAULT, Status.MATCHED)
+    assert default.requirements == "-"
+
+    optional = listing(OPTIONAL_PERSON_INDEX)
+    assert (optional.tier, optional.status) == (IndexTier.OPTIONAL, Status.OPTIONAL)
+    assert optional.physical_name is None
+    assert optional.purpose == "Test index."
+    assert optional.requirements == "extension omop_no_such_extension (unavailable)"
+
+    only_optional = collect_index_listing(
+        context, selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL}))
+    )
+    assert {item.index_name for item in only_optional} == {OPTIONAL_PERSON_INDEX}
+
+
+def test_index_listing_reports_size_and_scans_on_postgres_only(indexed_engine, indexed_resolved):
+    context = _index_context(indexed_engine, indexed_resolved)
+
+    (entry,) = [
+        item for item in collect_index_listing(context) if item.index_name == PERSON_GENDER_INDEX
+    ]
+
+    if indexed_engine.dialect.name == "postgresql":
+        assert entry.usage.size_bytes is not None and entry.usage.size_bytes > 0
+        assert entry.usage.scans is not None
+    else:
+        assert entry.usage.size_bytes is None
+        assert entry.usage.scans is None
+
+
+def test_index_listing_marks_a_foreign_equivalent_index_as_renamed(
+    indexed_engine, indexed_resolved
+):
+    with indexed_engine.begin() as connection:
+        schema = physical_schema_of(connection, schema_tag=Role.PRIMARY)
+        connection.exec_driver_sql(
+            f"DROP INDEX {qualified(connection, PERSON_GENDER_INDEX, physical_schema=schema)}"
+        )
+        connection.exec_driver_sql(
+            f"CREATE INDEX idx_gender ON "
+            f"{qualified(connection, 'person', physical_schema=schema)} (gender_concept_id)"
+        )
+
+    (entry,) = [
+        item
+        for item in collect_index_listing(_index_context(indexed_engine, indexed_resolved))
+        if item.index_name == PERSON_GENDER_INDEX
+    ]
+
+    assert entry.status == Status.RENAMED
+    assert entry.physical_name == "idx_gender"
+
+
+def test_render_index_listing_shows_size_and_purpose(
+    add_optional_index, indexed_engine, indexed_resolved
+):
+    add_optional_index("year_of_birth")
+    listings = collect_index_listing(
+        _index_context(indexed_engine, indexed_resolved),
+        selection=IndexSelection(tiers=frozenset({IndexTier.OPTIONAL})),
+    )
+
+    output = Console(width=200, record=True)
+    output.print(render_index_listing(listings))
+    text = output.export_text()
+
+    assert OPTIONAL_PERSON_INDEX in text
+    assert "Test index." in text
+    assert "optional" in text
+
+
+def test_render_index_listing_without_indexes():
+    output = Console(width=200, record=True)
+    output.print(render_index_listing([]))
+
+    assert "No metadata-defined indexes" in output.export_text()
+
+
+def _index_result(tier: IndexTier) -> IndexManagementResult:
+    return IndexManagementResult(
+        operation="index",
+        table_name="person",
+        category=TableCategory.CLINICAL,
+        schema_tag=Role.PRIMARY.value,
+        index_name=PERSON_GENDER_INDEX,
+        column_names=("gender_concept_id",),
+        unique=False,
+        clustered=False,
+        tier=tier,
+        enable=True,
+        status=Status.PLANNED,
+        detail="metadata-defined index would be created",
+    )
+
+
+def test_render_index_results_shows_the_tier_only_for_optional_indexes():
+    from omop_alchemy.maintenance.ui import render_index_results
+
+    def header(results: list[IndexManagementResult]) -> str:
+        output = Console(width=200, record=True)
+        output.print(render_index_results(results))
+        return output.export_text().splitlines()[1]
+
+    assert "Tier" not in header([_index_result(IndexTier.DEFAULT)])
+    assert "Tier" in header([_index_result(IndexTier.DEFAULT), _index_result(IndexTier.OPTIONAL)])
+
+
+def test_render_index_results_keeps_the_status_whole_at_80_columns():
+    from omop_alchemy.maintenance.ui import render_index_results
+
+    output = Console(width=80, record=True)
+    output.print(render_index_results([_index_result(IndexTier.OPTIONAL)]))
+
+    assert "PLANNED" in output.export_text()

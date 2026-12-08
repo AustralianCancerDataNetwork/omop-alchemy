@@ -26,12 +26,15 @@ from sqlalchemy.engine.interfaces import (
     ReflectedIndex,
 )
 
+from omop_alchemy.cdm.base.indexing import IndexTier, index_purpose, index_tier
+
 from ..backends import Backend, SidecarConfig, backend_supports, resolve_backend
 from ._cli_utils import Severity, Status
 from .cli_indexes import (
     _cluster_column_names,
     _cluster_target_name,
     _find_equivalent_index,
+    _index_differences,
 )
 from .context import MaintenanceContext
 from .tables import (
@@ -204,42 +207,6 @@ def _actual_indexes(
     }
 
 
-def _expected_index_signature(index: sa.Index, backend: Backend) -> tuple[str, ...]:
-    """Per-position signature for index: a plain column's name, or the
-    normalized compiled SQL text of an expression (e.g. ``func.lower(...)``),
-    matching how the database reflects a functional index back. Expression
-    normalization is dialect-specific (e.g. Postgres's own catalog inserts
-    casts as reflection noise), so it's delegated to backend.
-    """
-    signature = []
-    for expr in index.expressions:
-        if isinstance(expr, sa.Column):
-            signature.append(expr.name)
-        elif isinstance(expr, str):
-            signature.append(backend.normalize_index_expression(expr))
-        else:
-            compiled = str(expr.compile(compile_kwargs={"literal_binds": True}))
-            signature.append(backend.normalize_index_expression(compiled))
-    return tuple(signature)
-
-
-def _actual_index_signature(actual_index: ReflectedIndex, backend: Backend) -> tuple[str, ...]:
-    """Per-position signature for a reflected index, matching
-    :func:`_expected_index_signature`'s shape.
-
-    ``expressions`` (when present) is fully positional, parallel to
-    ``column_names``.
-    """
-    column_names = actual_index.get("column_names") or []
-    if "expressions" not in actual_index:
-        return tuple(name for name in column_names if name is not None)
-    expressions = actual_index.get("expressions") or []
-    return tuple(
-        name if name is not None else backend.normalize_index_expression(expression)
-        for name, expression in zip(column_names, expressions)
-    )
-
-
 @dataclass(frozen=True)
 class _TableInspection:
     """Inputs shared by the component checks of one table.
@@ -278,6 +245,10 @@ class _TableInspection:
     actual_columns: dict[str, ReflectedColumn]
     actual_indexes: dict[str, ReflectedIndex]
     sidecars: tuple[SidecarConfig, ...]
+
+    def orm_index(self, index_name: str) -> sa.Index:
+        """The unqualified ORM index, which keeps the tier and dialect options a copy drops."""
+        return next(index for index in self.table.table.indexes if index.name == index_name)
 
     def issue(
         self,
@@ -650,6 +621,20 @@ def _reconcile_declared_indexes(
                         ),
                     )
                 )
+            elif index_tier(inspection.orm_index(index_name)) is IndexTier.OPTIONAL:
+                issues.append(
+                    inspection.issue(
+                        "index",
+                        index_name,
+                        Status.OPTIONAL,
+                        expected=", ".join(expected_columns),
+                        actual=None,
+                        detail=(
+                            f"Optional index is not enabled ({index_purpose(inspection.orm_index(index_name))}). "
+                            f"Run 'omop-alchemy indexes enable --name {index_name}' to create it."
+                        ),
+                    )
+                )
             else:
                 issues.append(
                     inspection.issue(
@@ -663,29 +648,23 @@ def _reconcile_declared_indexes(
                 )
             continue
 
-        actual_index = inspection.actual_indexes[index_name]
-        expected_signature = _expected_index_signature(index, inspection.backend)
-        actual_signature = _actual_index_signature(actual_index, inspection.backend)
-        if expected_signature != actual_signature:
+        for difference in _index_differences(
+            inspection.orm_index(index_name),
+            inspection.actual_indexes[index_name],
+            inspection.backend,
+            inspection.connection.dialect,
+        ):
             issues.append(
                 inspection.issue(
                     "index",
                     index_name,
                     Status.MISMATCH,
-                    expected=", ".join(expected_signature),
-                    actual=", ".join(actual_signature) if actual_signature else None,
-                    detail="Index columns differ from ORM metadata.",
-                )
-            )
-        if bool(index.unique) != bool(actual_index.get("unique")):
-            issues.append(
-                inspection.issue(
-                    "index",
-                    index_name,
-                    Status.MISMATCH,
-                    expected="unique" if index.unique else "non-unique",
-                    actual="unique" if actual_index.get("unique") else "non-unique",
-                    detail="Index uniqueness differs from ORM metadata.",
+                    expected=difference.expected,
+                    actual=difference.actual,
+                    detail=(
+                        f"Index {difference.label} from ORM metadata. "
+                        "Run 'omop-alchemy indexes enable --replace' to rebuild it."
+                    ),
                 )
             )
     return issues, renamed_actual_names
