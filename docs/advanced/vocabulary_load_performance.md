@@ -113,7 +113,15 @@ omop-alchemy load-vocab-source \
   --bulk-mode
 ```
 
-`--merge-strategy insert` is the fastest strategy for a fresh (empty) database. It skips the delete phase and the key check, so a key that already exists fails. `--bulk-mode` drops all indexes and disables FK triggers globally before loading and rebuilds after, which is much faster than per-table management for a full reload.
+`--merge-strategy insert` is the fastest strategy for a fresh (empty) database. It skips the delete phase and the key check, so a key that already exists fails. `--bulk-mode` drops the default-tier indexes and disables FK triggers globally before loading and rebuilds after, which is much faster than per-table management for a full reload.
+
+An optional index you have enabled stays in place during the load and slows it. Drop it first and create it again afterwards:
+
+```bash
+omop-alchemy indexes disable --vocab --tier optional
+omop-alchemy load-vocab-source --athena-source /path/to/omop_vocab/ --merge-strategy insert --bulk-mode
+omop-alchemy indexes enable --vocab --tier optional
+```
 
 Pass `-vv` **before** the subcommand to see detailed progress from the orm-loader internals:
 

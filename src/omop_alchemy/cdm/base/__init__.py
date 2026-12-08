@@ -20,7 +20,13 @@ from .concept_validation import ConceptValidationMixin
 from .decorators import MODEL_MODULE_PREFIX, cdm_table
 from .domain_validation import DomainRule, DomainValidationMixin, ExpectedDomain
 from .event_metadata import ClinicalEventMixin
-from .indexing import merge_table_args, omop_index, omop_primary_key_index_name, omop_table_options
+from .indexing import (
+    IndexTier,
+    merge_table_args,
+    omop_index,
+    omop_primary_key_index_name,
+    omop_table_options,
+)
 from .modifier_interface import ModifierSourceMixin, ModifierTargetMixin
 from .reference_context import ReferenceContext
 from .typing import DomainSemanticTable, HasConceptId, HasEpisodeId, HasPersonId
@@ -40,6 +46,7 @@ __all__ = [
     "HasEpisodeId",
     "HasPersonId",
     "HealthSystemContext",
+    "IndexTier",
     "ModifierFieldConcepts",
     "ModifierSourceMixin",
     "ModifierTargetMixin",
