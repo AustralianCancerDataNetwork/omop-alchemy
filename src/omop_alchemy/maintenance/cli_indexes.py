@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 import sqlalchemy as sa
@@ -14,10 +14,18 @@ from oa_configurator import (
     ensure_schema,
     supports_schemas,
 )
+from sqlalchemy.engine.interfaces import ReflectedIndex
 
-from omop_alchemy.cdm.base.indexing import OMOP_CLUSTER_INDEX_INFO_KEY
+from omop_alchemy.cdm.base.indexing import (
+    OMOP_CLUSTER_INDEX_INFO_KEY,
+    IndexTier,
+    include_optional_indexes,
+    index_purpose,
+    index_requirements,
+    index_tier,
+)
 
-from ..backends import backend_supports, resolve_backend
+from ..backends import Backend, IndexUsage, backend_supports, resolve_backend
 from ..config import MAINTENANCE_SCHEMA
 from ._cli_utils import Status, dry_label, dry_status, omop_command
 from .context import MaintenanceContext
@@ -29,6 +37,7 @@ from .tables import (
 )
 from .ui import (
     console,
+    render_index_listing,
     render_index_note,
     render_index_results,
     render_index_summary,
@@ -46,6 +55,7 @@ class IndexTarget:
     column_names: tuple[str, ...]
     unique: bool
     clustered: bool
+    tier: IndexTier = field(default=IndexTier.DEFAULT, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -115,7 +125,9 @@ def _dialect_option(dialect_options: Mapping[str, Any], suffix: str) -> Any | No
         The matching option's value, or None if no dialect set it.
     """
     for key, value in dialect_options.items():
-        if key.endswith(f"_{suffix}") and value:
+        # Not truthiness: a reflected WHERE predicate is a SQL clause, which has no boolean value.
+        unset = value is None or value is False or (isinstance(value, str) and not value)
+        if key.endswith(f"_{suffix}") and not unset:
             return value
     return None
 
@@ -225,6 +237,195 @@ def _describe_shape_conflict(reflected: Mapping[str, Any]) -> str:
     if not reasons:
         reasons.append("has an unsupported definition")
     return ", ".join(reasons)
+
+
+def _expected_index_signature(index: sa.Index, backend: Backend) -> tuple[str, ...]:
+    """Per-position signature for index: a plain column's name, or the
+    normalized compiled SQL text of an expression (e.g. ``func.lower(...)``),
+    matching how the database reflects a functional index back. Expression
+    normalization is dialect-specific (e.g. Postgres's own catalog inserts
+    casts as reflection noise), so it's delegated to backend.
+    """
+    signature = []
+    for expr in index.expressions:
+        if isinstance(expr, sa.Column):
+            signature.append(expr.name)
+        elif isinstance(expr, str):
+            signature.append(backend.normalize_index_expression(expr))
+        else:
+            compiled = str(expr.compile(compile_kwargs={"literal_binds": True}))
+            signature.append(backend.normalize_index_expression(compiled))
+    return tuple(signature)
+
+
+def _actual_index_signature(actual_index: ReflectedIndex, backend: Backend) -> tuple[str, ...]:
+    """Per-position signature for a reflected index, matching
+    :func:`_expected_index_signature`'s shape.
+
+    ``expressions`` (when present) is fully positional, parallel to
+    ``column_names``.
+    """
+    column_names = actual_index.get("column_names") or []
+    if "expressions" not in actual_index:
+        return tuple(name for name in column_names if name is not None)
+    expressions = actual_index.get("expressions") or []
+    return tuple(
+        name if name is not None else backend.normalize_index_expression(expression)
+        for name, expression in zip(column_names, expressions)
+    )
+
+
+@dataclass(frozen=True)
+class IndexDifference:
+    """One way a live index differs from its ORM definition.
+
+    Attributes
+    ----------
+    label : str
+        What differs, phrased to follow "Index ", such as ``columns differ``.
+    expected : str
+        The ORM value.
+    actual : str
+        The live value.
+    """
+
+    label: str
+    expected: str
+    actual: str
+
+
+def _expected_dialect_option(index: sa.Index, dialect_name: str, option: str) -> Any | None:
+    """A dialect-specific option set on an ORM index, or None when unset or unknown to the dialect."""
+    try:
+        value = index.dialect_options[dialect_name][option]
+    except KeyError:
+        return None
+    return None if value is None or value is False else value
+
+
+def _predicate_key(predicate: Any, backend: Backend) -> str | None:
+    """Comparable form of a partial-index WHERE predicate, or None when there is none."""
+    if predicate is None:
+        return None
+    text = (
+        predicate
+        if isinstance(predicate, str)
+        else str(predicate.compile(compile_kwargs={"literal_binds": True}))
+    )
+    return backend.normalize_index_predicate(text)
+
+
+def _index_differences(
+    index: sa.Index,
+    actual: ReflectedIndex,
+    backend: Backend,
+    dialect: sa.Dialect,
+) -> list[IndexDifference]:
+    """Compare a live index with its ORM definition.
+
+    Compares the columns or expressions, uniqueness, access method and partial
+    predicate.
+
+    Parameters
+    ----------
+    index : sqlalchemy.Index
+        The ORM index.
+    actual : ReflectedIndex
+        The live index of the same name, as reflected.
+    backend : Backend
+        Backend of the database holding *actual*.
+    dialect : sqlalchemy.Dialect
+        Dialect of the database holding *actual*.
+
+    Returns
+    -------
+    list of IndexDifference
+        Empty when the definitions match.
+    """
+    differences: list[IndexDifference] = []
+    expected_signature = _expected_index_signature(index, backend)
+    actual_signature = _actual_index_signature(actual, backend)
+    if expected_signature != actual_signature:
+        differences.append(
+            IndexDifference(
+                "columns differ", ", ".join(expected_signature), ", ".join(actual_signature)
+            )
+        )
+    if bool(index.unique) != bool(actual.get("unique")):
+        differences.append(
+            IndexDifference(
+                "uniqueness differs",
+                "unique" if index.unique else "non-unique",
+                "unique" if actual.get("unique") else "non-unique",
+            )
+        )
+    actual_options = actual.get("dialect_options") or {}
+    expected_method = str(_expected_dialect_option(index, dialect.name, "using") or "btree").lower()
+    actual_method = str(_dialect_option(actual_options, "using") or "btree").lower()
+    if expected_method != actual_method:
+        differences.append(IndexDifference("access method differs", expected_method, actual_method))
+    expected_where = _predicate_key(_expected_dialect_option(index, dialect.name, "where"), backend)
+    actual_where = _predicate_key(_dialect_option(actual_options, "where"), backend)
+    if expected_where != actual_where:
+        differences.append(
+            IndexDifference(
+                "WHERE predicate differs", expected_where or "none", actual_where or "none"
+            )
+        )
+    return differences
+
+
+def _unmet_requirement(index: sa.Index, backend: Backend, connection: sa.Connection) -> str | None:
+    """What an optional index needs that the database lacks, or None when it can be created."""
+    requirements = index_requirements(index)
+    if requirements.dialects and connection.dialect.name not in requirements.dialects:
+        return f"dialect {' or '.join(requirements.dialects)}"
+    if requirements.extension and not backend.extension_installed(
+        connection, requirements.extension
+    ):
+        return f"extension {requirements.extension}"
+    return None
+
+
+@dataclass(frozen=True)
+class IndexSelection:
+    """Which ORM indexes a command acts on.
+
+    Attributes
+    ----------
+    tiers : frozenset of IndexTier
+        Tiers selected when no names are given.
+    names : frozenset of str
+        ORM index names. When given they select exactly those indexes, in any tier.
+    """
+
+    tiers: frozenset[IndexTier] = frozenset({IndexTier.DEFAULT})
+    names: frozenset[str] = frozenset()
+
+    def selects(self, index: sa.Index) -> bool:
+        """Whether *index* is selected."""
+        if self.names:
+            return str(index.name) in self.names
+        return index_tier(index) in self.tiers
+
+    @property
+    def covers_default_tier(self) -> bool:
+        """Whether the selection is the whole default tier, which includes table clustering."""
+        return not self.names and IndexTier.DEFAULT in self.tiers
+
+
+class UnknownIndexError(RuntimeError):
+    """Raised when a requested index name is not defined by the ORM."""
+
+
+def _check_selection_names(selection: IndexSelection, tables: list[MaintenanceTable]) -> None:
+    """Raise UnknownIndexError for any selected name that no selected table defines."""
+    known = {str(index.name) for table in tables for index in table.table.indexes}
+    unknown = sorted(selection.names - known)
+    if unknown:
+        raise UnknownIndexError(
+            f"Unknown index name(s): {', '.join(unknown)}. Run 'omop-alchemy indexes list' to see them."
+        )
 
 
 # ── Foreign index capture/restore bookkeeping ───────────────────────────────────
@@ -694,10 +895,139 @@ def collect_index_targets(
                     column_names=column_names,
                     unique=unique,
                     clustered=metadata_index.info.get(OMOP_CLUSTER_INDEX_INFO_KEY) is True,
+                    tier=index_tier(metadata_index),
                 )
             )
 
     return targets
+
+
+@dataclass(frozen=True)
+class IndexListing:
+    """One ORM-defined index and its state in the target database.
+
+    Attributes
+    ----------
+    index_name : str
+        The ORM name of the index.
+    physical_name : str or None
+        The name of the live index, which differs from *index_name* for an equivalent
+        foreign index. None when no index exists.
+    status : Status
+        ``MATCHED`` for a live index with the ORM definition, ``MISMATCH`` for one with a
+        different definition, ``RENAMED`` for an equivalent index under another name,
+        ``MISSING`` for an absent default index and ``OPTIONAL`` for an absent optional one.
+    usage : IndexUsage
+        Size and scan count of the live index. Empty when absent or not reported.
+    requirements : str
+        What the index needs, with "(unavailable)" when the database lacks it. ``-`` for none.
+    purpose : str or None
+        What an optional index is for.
+    """
+
+    table_name: str
+    category: TableCategory
+    schema_tag: str
+    index_name: str
+    physical_name: str | None
+    column_names: tuple[str, ...]
+    unique: bool
+    tier: IndexTier
+    status: Status
+    usage: IndexUsage
+    requirements: str
+    purpose: str | None
+
+
+def _requirements_text(index: sa.Index, backend: Backend, connection: sa.Connection) -> str:
+    """Display form of an index's requirements, flagged when the database lacks them."""
+    requirements = index_requirements(index)
+    parts = [*requirements.dialects]
+    if requirements.extension:
+        parts.append(f"extension {requirements.extension}")
+    if not parts:
+        return "-"
+    unavailable = _unmet_requirement(index, backend, connection) is not None
+    return f"{', '.join(parts)}{' (unavailable)' if unavailable else ''}"
+
+
+def collect_index_listing(
+    context: MaintenanceContext,
+    *,
+    vocabulary_included: bool = False,
+    selection: IndexSelection | None = None,
+) -> list[IndexListing]:
+    """List the selected ORM-defined indexes of every existing table with their live state.
+
+    Parameters
+    ----------
+    context : MaintenanceContext
+        Each table is read on its own engine.
+    vocabulary_included : bool
+        Whether vocabulary tables are included.
+    selection : IndexSelection or None
+        Which indexes to list. Defaults to every tier.
+    """
+    selection = selection or IndexSelection(tiers=frozenset(IndexTier))
+    selected_tables = select_omop_tables(vocabulary_included=vocabulary_included)
+    _check_selection_names(selection, selected_tables)
+
+    listings: list[IndexListing] = []
+    for table_target in context.targets(selected_tables):
+        if not table_target.exists():
+            continue
+        table = table_target.table
+        backend = resolve_backend(table_target.bind)
+        existing_indexes = sa.inspect(table_target.bind).get_indexes(
+            table.table_name, schema=table_target.physical_schema
+        )
+        existing_by_name = {index["name"]: index for index in existing_indexes}
+
+        with table_target.bind.connect() as connection:
+            for index in sorted(table.table.indexes, key=lambda idx: idx.name or ""):
+                if not selection.selects(index):
+                    continue
+                index_name = str(index.name)
+                column_names = tuple(column.name for column in index.columns)
+                unique = bool(index.unique)
+                physical_name: str | None = None
+                if index_name in existing_by_name:
+                    physical_name = index_name
+                    differs = _index_differences(
+                        index, existing_by_name[index_name], backend, connection.dialect
+                    )
+                    status = Status.MISMATCH if differs else Status.MATCHED
+                else:
+                    physical_name = _find_equivalent_index(existing_indexes, column_names, unique)
+                    if physical_name is not None:
+                        status = Status.RENAMED
+                    elif index_tier(index) is IndexTier.OPTIONAL:
+                        status = Status.OPTIONAL
+                    else:
+                        status = Status.MISSING
+                listings.append(
+                    IndexListing(
+                        table_name=table.table_name,
+                        category=table.category,
+                        schema_tag=table.schema_tag,
+                        index_name=index_name,
+                        physical_name=physical_name,
+                        column_names=column_names,
+                        unique=unique,
+                        tier=index_tier(index),
+                        status=status,
+                        usage=(
+                            backend.index_usage(
+                                connection, physical_name, schema_tag=table.schema_tag
+                            )
+                            if physical_name is not None
+                            else IndexUsage()
+                        ),
+                        requirements=_requirements_text(index, backend, connection),
+                        purpose=index_purpose(index),
+                    )
+                )
+    return listings
 
 
 @dataclass(frozen=True)
@@ -733,19 +1063,32 @@ def _manage_indexes(
     vocabulary_only: bool = False,
     dry_run: bool = False,
     cluster: bool = True,
+    selection: IndexSelection | None = None,
+    replace: bool = False,
 ) -> list[IndexManagementResult]:
-    """Create or drop all ORM-defined indexes. CLUSTERs tables when enabling and cluster=True.
+    """Create or drop the selected ORM-defined indexes. CLUSTERs tables when enabling the default tier and cluster=True.
+
+    Parameters
+    ----------
+    selection : IndexSelection
+        Which indexes to act on. Defaults to the default tier.
+    replace : bool
+        When enabling, drop and recreate an index whose live definition differs from the ORM.
 
     Notes
     -----
     - No provenance guard as the engines were just built in `omop_command`. There is no
     possibility of schema drift between their creation and this command's execution.
+    - Optional indexes are created only when selected, and are blocked with a reason when the
+      database lacks a required dialect or extension.
     """
     selected_tables = (
         select_maintenance_tables(categories=(TableCategory.VOCABULARY,))
         if vocabulary_only
         else select_omop_tables(vocabulary_included=vocabulary_included)
     )
+    selection = selection or IndexSelection()
+    _check_selection_names(selection, selected_tables)
     metadata_indexes = _schema_metadata_indexes(selected_tables)
     backends_by_engine = {candidate: resolve_backend(candidate) for candidate in context.engines}
     clustering_supported = any(
@@ -765,18 +1108,28 @@ def _manage_indexes(
         inspector = sa.inspect(table_engine)
 
         existing_indexes = inspector.get_indexes(table.table_name, schema=db_schema)
-        existing_index_names = {index["name"] for index in existing_indexes}
+        existing_by_name = {index["name"]: index for index in existing_indexes}
+        existing_index_names = set(existing_by_name)
 
         created_any = False
         clustered_now = False
         physical_index_names: dict[str, str] = {}
 
         for metadata_index in sorted(table.table.indexes, key=lambda idx: idx.name or ""):
+            if not selection.selects(metadata_index):
+                continue
             index_name = str(metadata_index.name)
             column_names = tuple(column.name for column in metadata_index.columns)
             unique = bool(metadata_index.unique)
             exists = index_name in existing_index_names
-            should_apply = (not enable) or (enable and not exists)
+            differences = (
+                _index_differences(
+                    metadata_index, existing_by_name[index_name], backend, table_engine.dialect
+                )
+                if enable and replace and exists
+                else []
+            )
+            should_apply = (not enable) or (enable and not exists) or bool(differences)
 
             if not should_apply:
                 physical_index_names[index_name] = index_name
@@ -806,7 +1159,36 @@ def _manage_indexes(
             # connection when only previewing.
             connection_factory = table_engine.begin if not dry_run else table_engine.connect
             with connection_factory() as connection:
-                if not enable:
+                unmet = (
+                    _unmet_requirement(schema_index, backend, connection)
+                    if enable and not exists
+                    else None
+                )
+                if unmet is not None:
+                    outcome = _IndexOutcome(
+                        status=Status.BLOCKED,
+                        detail=f"optional index needs {unmet}; not created",
+                        physical_name=index_name,
+                    )
+                elif differences:
+                    summary = ", ".join(difference.label for difference in differences)
+                    if not dry_run:
+                        backend.drop_index_if_exists(
+                            connection, index_name, schema_tag=table.schema_tag
+                        )
+                        include_optional_indexes(connection)
+                        schema_index.create(bind=connection)
+                        created_any = True
+                    outcome = _IndexOutcome(
+                        status=dry_status(dry_run),
+                        detail=dry_label(
+                            dry_run,
+                            planned=f"index would be rebuilt: {summary}",
+                            applied=f"index rebuilt: {summary}",
+                        ),
+                        physical_name=index_name,
+                    )
+                elif not enable:
                     if not dry_run:
                         existed_before_drop = backend.index_exists(
                             connection, index_name, schema_tag=table.schema_tag
@@ -955,6 +1337,7 @@ def _manage_indexes(
                                     physical_name=index_name,
                                 )
                             else:
+                                include_optional_indexes(connection)
                                 schema_index.create(bind=connection)
                                 created_any = True
                                 # outcome stays default: applied / "metadata-defined index created"
@@ -972,6 +1355,7 @@ def _manage_indexes(
                     column_names=column_names,
                     unique=unique,
                     clustered=metadata_index.info.get(OMOP_CLUSTER_INDEX_INFO_KEY) is True,
+                    tier=index_tier(metadata_index),
                     enable=enable,
                     status=outcome.status,
                     detail=outcome.detail,
@@ -979,7 +1363,7 @@ def _manage_indexes(
             )
 
         # Clustering for perfomance is a separate operation from index creation
-        if enable:
+        if enable and selection.covers_default_tier:
             cluster_index_name = _cluster_target_name(table)
             if cluster_index_name is not None:
                 cluster_columns = _cluster_column_names(table, cluster_index_name)
@@ -1010,6 +1394,7 @@ def _manage_indexes(
                             column_names=cluster_columns,
                             unique=False,
                             clustered=True,
+                            tier=IndexTier.DEFAULT,
                             enable=enable,
                             status=Status.SKIPPED,
                             detail=(
@@ -1040,6 +1425,7 @@ def _manage_indexes(
                             column_names=cluster_columns,
                             unique=False,
                             clustered=True,
+                            tier=IndexTier.DEFAULT,
                             enable=enable,
                             status=dry_status(dry_run),
                             detail=dry_label(
@@ -1063,6 +1449,30 @@ app = typer.Typer(
     rich_markup_mode="rich",
 )
 
+_TierOption = Annotated[
+    list[IndexTier] | None,
+    typer.Option(
+        "--tier",
+        help="Index tier to act on. Repeat to select several. Ignored when --name is given.",
+    ),
+]
+_NameOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--name",
+        help="ORM index name to act on, in any tier. Repeat to select several.",
+    ),
+]
+
+
+def _selection(
+    tiers: list[IndexTier] | None, names: list[str] | None, *, default: frozenset[IndexTier]
+) -> IndexSelection:
+    """The selection a command's ``--tier`` and ``--name`` options describe."""
+    return IndexSelection(
+        tiers=frozenset(tiers) if tiers else default, names=frozenset(names or ())
+    )
+
 
 @app.command("disable")
 @omop_command("indexes disable", dry_run=True)
@@ -1072,15 +1482,21 @@ def disable_indexes_command(
         bool,
         typer.Option("--vocab/--no-vocab", help="Include OMOP vocabulary tables in the selection."),
     ] = False,
+    tiers: _TierOption = None,
+    names: _NameOption = None,
     dry_run: bool = False,
 ) -> None:
-    """Drop all ORM-defined secondary indexes from the target database. Useful before bulk data loads."""
+    """Drop ORM-defined secondary indexes from the target database. Useful before bulk data loads.
+
+    Drops the default tier unless --tier or --name says otherwise.
+    """
     with console.status("Managing metadata-defined indexes..."):
         results = _manage_indexes(
             conn,
             enable=False,
             vocabulary_included=vocabulary_included,
             dry_run=dry_run,
+            selection=_selection(tiers, names, default=frozenset({IndexTier.DEFAULT})),
         )
     console.print(render_index_results(results))
     console.print(render_index_summary(results, dry_run=dry_run))
@@ -1102,9 +1518,22 @@ def enable_indexes_command(
             help="Also CLUSTER tables using their ORM-designated cluster index. Use --no-cluster to skip the full heap rewrite on large vocabulary tables.",
         ),
     ] = True,
+    tiers: _TierOption = None,
+    names: _NameOption = None,
+    replace: Annotated[
+        bool,
+        typer.Option(
+            "--replace",
+            help="Drop and recreate an index whose live definition differs from the ORM definition.",
+        ),
+    ] = False,
     dry_run: bool = False,
 ) -> None:
-    """Recreate all ORM-defined secondary indexes. Also CLUSTERs tables on PostgreSQL where metadata specifies it.
+    """Create ORM-defined secondary indexes. Also CLUSTERs tables on PostgreSQL where metadata specifies it.
+
+    Creates the default tier unless --tier or --name says otherwise. Optional indexes are
+    created only when selected, and are not created when the database lacks a required
+    dialect or extension. Clustering runs only when the whole default tier is selected.
 
     Note: CLUSTER rewrites the full heap and requires ~2× the table size in free disk space.
     Pass --no-cluster to create/recreate indexes only, or run 'indexes cluster' as a
@@ -1117,10 +1546,36 @@ def enable_indexes_command(
             vocabulary_included=vocabulary_included,
             dry_run=dry_run,
             cluster=cluster,
+            selection=_selection(tiers, names, default=frozenset({IndexTier.DEFAULT})),
+            replace=replace,
         )
     console.print(render_index_results(results))
     console.print(render_index_summary(results, dry_run=dry_run))
     console.print(render_index_note(enable=True))
+
+
+@app.command("list")
+@omop_command("indexes list", writes=False)
+def list_indexes_command(
+    conn: MaintenanceContext,
+    vocabulary_included: Annotated[
+        bool,
+        typer.Option("--vocab/--no-vocab", help="Include OMOP vocabulary tables in the listing."),
+    ] = False,
+    tiers: _TierOption = None,
+    names: _NameOption = None,
+) -> None:
+    """List ORM-defined indexes with their tier, state, size, requirements and purpose.
+
+    Lists every tier unless --tier or --name says otherwise. Size and scan counts are
+    reported on PostgreSQL only.
+    """
+    listings = collect_index_listing(
+        conn,
+        vocabulary_included=vocabulary_included,
+        selection=_selection(tiers, names, default=frozenset(IndexTier)),
+    )
+    console.print(render_index_listing(listings))
 
 
 @app.command("cluster")
@@ -1200,6 +1655,7 @@ def cluster_tables_command(
                 column_names=cluster_columns,
                 unique=False,
                 clustered=True,
+                tier=IndexTier.DEFAULT,
                 enable=True,
                 status=dry_status(dry_run),
                 detail=dry_label(

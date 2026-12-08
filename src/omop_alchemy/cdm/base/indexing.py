@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
 from hashlib import sha1
 from typing import Any, TypedDict
 
 import sqlalchemy as sa
 from sqlalchemy import Column
+from sqlalchemy.sql.ddl import BaseDDLElement
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.schema import SchemaItem
 
@@ -18,18 +21,51 @@ type TableArg = (
 
 class OmopInfoDict(TypedDict, total=False):
     omop_cluster: bool | str
+    omop_tier: str
+    omop_purpose: str
+    omop_dialects: tuple[str, ...]
+    omop_extension: str
 
 
 type ColumnLike = str | Column[object] | ColumnElement[object]
 
+
+class IndexTier(StrEnum):
+    """Whether an ORM index is created by default or only on request."""
+
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+
+
+@dataclass(frozen=True)
+class IndexRequirements:
+    """What a database must provide before an optional index can be created.
+
+    Attributes
+    ----------
+    dialects : tuple of str
+        Dialect names the index can be created on. Empty means any dialect.
+    extension : str or None
+        PostgreSQL extension the index needs, such as ``pg_trgm``.
+    """
+
+    dialects: tuple[str, ...] = ()
+    extension: str | None = None
+
+
 OMOP_CLUSTER_INDEX_INFO_KEY = "omop_cluster"
+OMOP_INDEX_TIER_INFO_KEY = "omop_tier"
+OMOP_INDEX_PURPOSE_INFO_KEY = "omop_purpose"
+OMOP_INDEX_DIALECTS_INFO_KEY = "omop_dialects"
+OMOP_INDEX_EXTENSION_INFO_KEY = "omop_extension"
+INCLUDE_OPTIONAL_INDEXES_OPTION = "omop_include_optional_indexes"
 OMOP_IDENTIFIER_MAX_LENGTH = 63
 
 """
 Helper functions for defining indexes and table options in OMOP CDM ORM models.
 
 Thin abstraction over SQLAlchemy `__table_args__` to support optional metadata 
-(e.g. clustering) that may only be applied in certain database backends.
+(e.g. clustering, index tiers) that may only be applied in certain database backends.
 
 Clustering directives are stored in the SQLAlchemy `info` dictionary and are
 intended to be interpreted by external maintenance tooling rather than enforced
@@ -69,12 +105,65 @@ def omop_index_name(
     return _truncate_identifier("_".join(parts))
 
 
+def _creates_optional_index(
+    ddl: BaseDDLElement,
+    target: SchemaItem | str,
+    bind: sa.Connection | None,
+    tables: list[sa.Table] | None = None,
+    state: object = None,
+    **kw: object,
+) -> bool:
+    """``ddl_if`` condition: an optional index is created only on a connection that asks for it."""
+    return bind is not None and bool(
+        bind.get_execution_options().get(INCLUDE_OPTIONAL_INDEXES_OPTION)
+    )
+
+
+def include_optional_indexes(connection: sa.Connection) -> sa.Connection:
+    """Mark *connection* so that creating or dropping an index includes optional indexes.
+
+    Parameters
+    ----------
+    connection : sqlalchemy.Connection
+        Connection that runs the DDL. The option is set on it in place.
+
+    Returns
+    -------
+    sqlalchemy.Connection
+        The same connection.
+    """
+    return connection.execution_options(**{INCLUDE_OPTIONAL_INDEXES_OPTION: True})
+
+
+def index_tier(index: sa.Index) -> IndexTier:
+    """Tier of an ORM index. Indexes built without :func:`omop_index` are default."""
+    return IndexTier(index.info.get(OMOP_INDEX_TIER_INFO_KEY, IndexTier.DEFAULT))
+
+
+def index_purpose(index: sa.Index) -> str | None:
+    """Purpose text of an optional ORM index, or None."""
+    return index.info.get(OMOP_INDEX_PURPOSE_INFO_KEY)
+
+
+def index_requirements(index: sa.Index) -> IndexRequirements:
+    """Dialect and extension requirements declared on an ORM index."""
+    return IndexRequirements(
+        dialects=tuple(index.info.get(OMOP_INDEX_DIALECTS_INFO_KEY, ())),
+        extension=index.info.get(OMOP_INDEX_EXTENSION_INFO_KEY),
+    )
+
+
 def omop_index(
     table_or_name: str,
     *columns: ColumnLike,
     unique: bool = False,
     cluster: bool = False,
     name: str | None = None,
+    tier: IndexTier = IndexTier.DEFAULT,
+    purpose: str | None = None,
+    dialects: tuple[str, ...] = (),
+    extension: str | None = None,
+    **index_kwargs: Any,
 ) -> sa.Index:
     """
     Construct a SQLAlchemy Index with optional OMOP-specific metadata.
@@ -93,17 +182,43 @@ def omop_index(
         the `info` dictionary. This does not apply clustering directly.
     name:
         Optional explicit index name override.
+    tier:
+        ``IndexTier.DEFAULT`` indexes are created with the table. ``IndexTier.OPTIONAL``
+        indexes are skipped by ``create_all`` and built with ``indexes enable``.
+    purpose:
+        Short text saying what an optional index is for. Required for optional indexes.
+    dialects:
+        Dialect names an optional index can be created on. Empty means any dialect.
+    extension:
+        PostgreSQL extension an optional index needs.
+    index_kwargs:
+        Passed to ``sqlalchemy.Index``, for dialect options such as ``postgresql_using``.
 
     Returns
     -------
     sa.Index
         Configured SQLAlchemy Index object.
 
+    Raises
+    ------
+    ValueError
+        If an optional index has no purpose or is the cluster index, or if a default
+        index declares a purpose, dialects or an extension.
+
     Notes
     -----
     Clustering is not applied automatically. The `info` flag is intended for
     downstream maintenance processes (e.g. PostgreSQL CLUSTER).
     """
+    optional = tier is IndexTier.OPTIONAL
+    if optional and not purpose:
+        raise ValueError(f"Optional index on {table_or_name!r} needs a purpose.")
+    if optional and cluster:
+        raise ValueError(f"Optional index on {table_or_name!r} cannot be the cluster index.")
+    if not optional and (purpose or dialects or extension):
+        raise ValueError(
+            f"Purpose, dialects and extension apply to optional indexes only: {table_or_name!r}."
+        )
     if name is not None:
         index_name = name
     elif table_or_name.startswith(("ix_", "idx_", "uq_", "pk_")) and columns:
@@ -115,13 +230,27 @@ def omop_index(
             unique=unique,
         )
 
-    info = {OMOP_CLUSTER_INDEX_INFO_KEY: True} if cluster else None
-    return sa.Index(
+    info: OmopInfoDict = {}
+    if cluster:
+        info[OMOP_CLUSTER_INDEX_INFO_KEY] = True
+    if optional:
+        info[OMOP_INDEX_TIER_INFO_KEY] = tier.value
+        if purpose:
+            info[OMOP_INDEX_PURPOSE_INFO_KEY] = purpose
+        if dialects:
+            info[OMOP_INDEX_DIALECTS_INFO_KEY] = dialects
+        if extension:
+            info[OMOP_INDEX_EXTENSION_INFO_KEY] = extension
+    index = sa.Index(
         index_name,
         *columns,
         unique=unique,
-        info=info,
+        info=dict(info) or None,
+        **index_kwargs,
     )
+    if optional:
+        index.ddl_if(callable_=_creates_optional_index)
+    return index
 
 
 def omop_primary_key_index_name(table_name: str) -> str:

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
         ForeignKeyValidationResult,
     )
     from .cli_fulltext import FullTextResult
-    from .cli_indexes import IndexManagementResult
+    from .cli_indexes import IndexListing, IndexManagementResult
     from .cli_schema import (
         CommandSupport,
         DoctorCheck,
@@ -940,6 +940,7 @@ def render_table_creation_summary(
 
 
 def render_index_results(results: Iterable[IndexManagementResult]) -> RenderableType:
+    """Render index results. The Tier column appears only when a result is not default tier."""
     items = list(results)
     if not items:
         return Panel.fit(
@@ -948,26 +949,82 @@ def render_index_results(results: Iterable[IndexManagementResult]) -> Renderable
             border_style="yellow",
         )
 
+    show_tier = any(result.tier.value != "default" for result in items)
     table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
-    table.add_column("Status")
+    table.add_column("Status", no_wrap=True)
     table.add_column("Kind")
     table.add_column("Action")
     table.add_column("Table", style="bold")
     table.add_column("Index")
+    if show_tier:
+        table.add_column("Tier", no_wrap=True)
     table.add_column("Category")
     table.add_column("Columns")
     table.add_column("Detail")
     for result in items:
         style = _status_style(result.status)
-        table.add_row(
+        cells = [
             Text(result.status.upper(), style=style),
             result.operation,
             "Enable" if result.enable else "Disable",
             result.table_name,
             result.index_name,
+            *([result.tier.value] if show_tier else []),
             _category_label(result.category),
             ", ".join(result.column_names),
             result.detail,
+        ]
+        table.add_row(*cells)
+    return table
+
+
+def _byte_size(size_bytes: int | None) -> str:
+    """Display form of a size in bytes, ``-`` when unknown."""
+    if size_bytes is None:
+        return "-"
+    size = float(size_bytes)
+    units = ("B", "kB", "MB", "GB", "TB")
+    for unit in units[:-1]:
+        if size < 1024:
+            return f"{size:.0f} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} {units[-1]}"
+
+
+def render_index_listing(listings: Iterable[IndexListing]) -> RenderableType:
+    items = list(listings)
+    if not items:
+        return Panel.fit(
+            "No metadata-defined indexes matched the current selection.",
+            title="No Indexes",
+            border_style="yellow",
+        )
+
+    table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
+    table.title = "[bold]Indexes[/bold]"
+    table.add_column("Table", style="bold")
+    table.add_column("Index")
+    table.add_column("Tier")
+    table.add_column("Status")
+    table.add_column("Columns")
+    table.add_column("Size", justify="right")
+    table.add_column("Scans", justify="right")
+    table.add_column("Requires")
+    table.add_column("Purpose")
+    for item in items:
+        index_label = item.index_name
+        if item.physical_name is not None and item.physical_name != item.index_name:
+            index_label = f"{item.index_name} (live: {item.physical_name})"
+        table.add_row(
+            item.table_name,
+            index_label,
+            item.tier.value,
+            _status_text(item.status),
+            ", ".join(item.column_names),
+            _byte_size(item.usage.size_bytes),
+            "-" if item.usage.scans is None else str(item.usage.scans),
+            item.requirements,
+            item.purpose or "-",
         )
     return table
 
@@ -996,13 +1053,16 @@ def render_index_summary(results: Iterable[IndexManagementResult], *, dry_run: b
     warnings = sum(item.status == "warning" for item in items)
     if warnings:
         grid.add_row("Warnings", str(warnings))
+    blocked = sum(item.status == "blocked" for item in items)
+    if blocked:
+        grid.add_row("Blocked", str(blocked))
     grid.add_row("Tables", str(len({item.table_name for item in items})))
     action = ("enable" if items[0].enable else "disable") if items else "manage"
     grid.add_row(
         "Summary",
         f"{'Planned' if dry_run else 'Applied'} {action} on {len(items)} metadata operation(s).",
     )
-    border_style = "yellow" if warnings else ("green" if not dry_run else "cyan")
+    border_style = "yellow" if warnings or blocked else ("green" if not dry_run else "cyan")
     return Panel.fit(grid, title="[bold]Summary[/bold]", border_style=border_style)
 
 

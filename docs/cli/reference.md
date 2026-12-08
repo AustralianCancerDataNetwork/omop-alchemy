@@ -31,6 +31,8 @@ Run a read-only maintenance health check across connection readiness, schema dri
 
 Compare ORM-managed SQLAlchemy metadata against the current target database schema.
 
+An optional index that is not enabled, and installed full-text search columns and indexes, are reported as `optional`, which is informational and not drift. A live index with the ORM name and a different definition is reported as `mismatch`, and [`indexes enable --replace`](#indexes-enable) rebuilds it.
+
 | Flag | Type / Choices | Default | Description |
 |---|---|---|---|
 | `--vocab` / `--no-vocab` | bool | `False` | Include OMOP vocabulary tables in the reconciliation. |
@@ -126,20 +128,48 @@ Truncate selected ORM-managed OMOP tables. Aborts if external FK references woul
 
 ## Indexes
 
+### Index tiers
+
+Every ORM-defined index has a tier. Default indexes are created with the tables and by `indexes enable`. Optional indexes are costly or need a feature the database may lack, so `create-missing-tables` skips them and they are built only when selected. An optional index can declare the dialects and PostgreSQL extension it needs. `--tier` and `--name` select indexes in the commands below. `--name` takes an ORM index name from `indexes list` and selects it in any tier. The results table of `enable` and `disable` adds a Tier column when it includes an optional index.
+
+---
+
+### `indexes list`
+
+List ORM-defined indexes with their tier, state, columns, size, scan count, requirements and purpose. Size and scan count are reported on PostgreSQL only.
+
+The state is `matched` for a live index with the ORM definition, `mismatch` for one with a different definition, `renamed` for an equivalent index under another name, `missing` for an absent default index and `optional` for an absent optional index.
+
+| Flag | Type / Choices | Default | Description |
+|---|---|---|---|
+| `--vocab` / `--no-vocab` | bool | `False` | Include OMOP vocabulary tables in the listing. |
+| `--tier` | `default` / `optional` (repeatable) | all tiers | Tier to list. |
+| `--name` | str (repeatable) | (none) | ORM index name to list, in any tier. |
+
+---
+
 ### `indexes disable`
 
-Drop all ORM-defined secondary indexes from the target database. Useful before bulk data loads.
+Drop ORM-defined secondary indexes from the target database. Useful before bulk data loads. Drops the default tier unless `--tier` or `--name` is given, so optional indexes are kept.
 
 | Flag | Type / Choices | Default | Description |
 |---|---|---|---|
 | `--vocab` / `--no-vocab` | bool | `False` | Include OMOP vocabulary tables in the selection. |
+| `--tier` | `default` / `optional` (repeatable) | `default` | Tier to drop. Ignored when `--name` is given. |
+| `--name` | str (repeatable) | (none) | ORM index name to drop, in any tier. |
 | `--dry-run` | bool | `False` | Preview planned actions without applying any changes to the database. |
 
 ---
 
 ### `indexes enable`
 
-Recreate all ORM-defined secondary indexes. Also CLUSTERs tables on PostgreSQL where metadata specifies it.
+Create ORM-defined secondary indexes. Also CLUSTERs tables on PostgreSQL where metadata specifies it. Creates the default tier unless `--tier` or `--name` is given.
+
+An optional index is created only when selected. It is reported as `blocked` and not created when the database lacks a dialect or extension it needs. The command never installs an extension.
+
+Clustering runs only when the whole default tier is selected, so enabling an optional index does not rewrite any table.
+
+`--replace` rebuilds an index that exists under its ORM name with a different definition. The columns, uniqueness, access method and `WHERE` predicate are compared. A matching index is left alone, and `--dry-run` lists the indexes that would be rebuilt. An index the ORM no longer defines, for example after a rename, is not matched by name. `reconcile-schema` keeps reporting it as unexpected, and it has to be dropped by hand.
 
 !!! note
     Physical clustering (`CLUSTER`) requires approximately 2× the table size in free disk space and is therefore a separate step on large databases. When called without `--vocab`, any cluster metadata on vocabulary tables is skipped. For vocabulary tables (especially `concept_ancestor`), use [`indexes cluster --vocab`](#indexes-cluster) after the load.
@@ -148,6 +178,9 @@ Recreate all ORM-defined secondary indexes. Also CLUSTERs tables on PostgreSQL w
 |---|---|---|---|
 | `--vocab` / `--no-vocab` | bool | `False` | Include OMOP vocabulary tables in the selection. |
 | `--cluster` / `--no-cluster` | bool | `True` | Also CLUSTER tables using their ORM-designated cluster index. Use `--no-cluster` to skip the full heap rewrite on large vocabulary tables. |
+| `--tier` | `default` / `optional` (repeatable) | `default` | Tier to create. Ignored when `--name` is given. |
+| `--name` | str (repeatable) | (none) | ORM index name to create, in any tier. |
+| `--replace` | bool | `False` | Drop and recreate an index whose live definition differs from the ORM definition. |
 | `--dry-run` | bool | `False` | Preview planned actions without applying any changes to the database. |
 
 ---
