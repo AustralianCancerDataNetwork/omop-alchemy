@@ -699,7 +699,7 @@ def test_resolving_cdm_database_with_maintenance_schema_name_raises(
     entries sharing one physical connection is itself unconfigurable (see
     StackConfig's entry-exclusivity checks)"""
     reset_schema_registry_rows(cleanup_after_test, pg_db.committing_engine, [MAINTENANCE_SCHEMA])
-    create_cdm_engines(pg_unscoped_resolved)[0].dispose()
+    create_cdm_engines(pg_unscoped_resolved, enforce_revision=False)[0].dispose()
 
     colliding_resolved = require_cdm(
         Resolver.from_active_config()

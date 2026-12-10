@@ -14,6 +14,7 @@ omop-alchemy --help
 | `info` | Environment inspection: package version, dependency status, connection state, per-command readiness |
 | `doctor` | Health check: connection, schema drift, FK trigger state, FK violations, backup tooling |
 | `reconcile-schema` | Compare ORM metadata against live column types, indexes, FK constraints, and cluster state |
+| `migrate status` / `upgrade` / `stamp` / `history` | Report and move the schema revision each CDM database records |
 | `create-missing-tables` | Detect and create ORM-managed OMOP tables that are absent from the database |
 | `data-summary` | Row counts and existence state for ORM-managed tables |
 | `load-vocab-source` | Load Athena CDM vocabulary CSV files |

@@ -20,6 +20,9 @@ from . import (
     cli_indexes as indexes,
 )
 from . import (
+    cli_migrate as migrate,
+)
+from . import (
     cli_schema as schema,
 )
 from . import (
@@ -45,6 +48,7 @@ app = typer.Typer(
 app.add_typer(foreign_keys.app, name="foreign-keys")
 app.add_typer(indexes.app, name="indexes")
 app.add_typer(fulltext.app, name="fulltext")
+app.add_typer(migrate.app, name="migrate")
 
 # Flat root-level commands lifted from each domain module
 for _sub in (schema.app, vocab.app, tables.app, backup.app):

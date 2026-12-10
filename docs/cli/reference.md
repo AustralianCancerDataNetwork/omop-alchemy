@@ -59,6 +59,44 @@ Summarise ORM-managed OMOP tables present in the target database.
 
 ---
 
+## Schema revisions
+
+See [Schema Revisions](../advanced/migrations.md) for how revisions and the connection check work. These commands skip the check themselves.
+
+### `migrate status`
+
+Show the recorded and expected schema revision of each database. Exits 1 when one needs an upgrade.
+
+---
+
+### `migrate upgrade`
+
+Apply the pending schema revisions to each database. A database with no tables is recorded at the target instead.
+
+| Flag | Type / Choices | Default | Description |
+|---|---|---|---|
+| `--to` | str | `head` | Revision to stop at. |
+| `--dry-run` | bool | `False` | Preview planned actions without applying any changes to the database. |
+
+---
+
+### `migrate stamp`
+
+Record a revision on every database without changing its schema, for a database migrated by hand.
+
+| Flag | Type / Choices | Default | Description |
+|---|---|---|---|
+| `REVISION` | str | required | Revision to record. |
+| `--yes` / `-y` | bool | `False` | Skip the confirmation prompt. |
+
+---
+
+### `migrate history`
+
+List the schema revisions, oldest first.
+
+---
+
 ## Vocabulary
 
 ### `load-vocab-source`

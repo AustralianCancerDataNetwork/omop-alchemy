@@ -1,7 +1,8 @@
 from pathlib import Path
 
 import pytest
-from orm_loader.helpers import bootstrap
+from oa_configurator import create_db
+from orm_loader.helpers import Base
 from sqlalchemy.orm import sessionmaker
 
 from omop_alchemy.cdm.model.vocabulary import (
@@ -19,7 +20,7 @@ def connection(fresh_engine, fresh_resolved):
     """
     Fresh, isolated SQLite database for tests.
     """
-    bootstrap(fresh_resolved, create=True)
+    create_db(fresh_resolved, Base.metadata)
     connection = fresh_engine.connect()
     yield connection
     connection.close()

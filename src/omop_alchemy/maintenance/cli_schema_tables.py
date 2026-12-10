@@ -8,10 +8,11 @@ import sqlalchemy as sa
 from oa_configurator import (
     UnregisteredSchemaTagError,
     claimed_schema_tags,
+    create_tables,
     declared_schema_tags,
     physical_schema_of,
 )
-from orm_loader.helpers import Base, create_tables
+from orm_loader.helpers import Base
 
 from ._cli_utils import Status, dry_label, dry_status
 from .context import MaintenanceContext

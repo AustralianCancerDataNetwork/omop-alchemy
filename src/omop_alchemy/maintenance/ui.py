@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     )
     from .cli_fulltext import FullTextResult
     from .cli_indexes import IndexManagementResult
+    from .cli_migrate import DatabaseRevision, RevisionStep
     from .cli_schema import (
         CommandSupport,
         DoctorCheck,
@@ -439,6 +440,80 @@ def render_info_summary(info: MaintenanceInfo) -> Panel:
         "Connection and backend checks completed for maintenance commands.",
     )
     return Panel.fit(grid, title="[bold]Summary[/bold]", border_style="blue")
+
+
+def render_revision_status(found: Iterable[DatabaseRevision]) -> RenderableType:
+    table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
+    table.add_column("Status")
+    table.add_column("Database", style="bold")
+    table.add_column("Recorded")
+    table.add_column("Expected")
+    table.add_column("Detail")
+    for item in found:
+        table.add_row(
+            _status_text(item.status),
+            ", ".join(item.roles),
+            item.current or "none",
+            item.expected,
+            item.detail,
+        )
+    return table
+
+
+def render_revision_summary(found: Iterable[DatabaseRevision]) -> Panel:
+    items = list(found)
+    behind = sum(item.status == "mismatch" for item in items)
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(style="bold cyan")
+    grid.add_column()
+    grid.add_row("Databases", str(len(items)))
+    grid.add_row(
+        "Summary",
+        f"{behind} database(s) need `omop-alchemy migrate upgrade`."
+        if behind
+        else "Every database is at the expected revision.",
+    )
+    return Panel.fit(grid, title="[bold]Summary[/bold]", border_style="red" if behind else "green")
+
+
+def render_orphaned_version_tables(names: Iterable[str]) -> Panel:
+    listed = "\n".join(f"  {name}" for name in names)
+    return Panel.fit(
+        "No configured database entry records its revision in:\n"
+        f"{listed}\n"
+        "If an entry was renamed, run `omop-alchemy migrate stamp <revision>` under the new "
+        "name, or rename the table by hand.",
+        title="[bold]Orphaned version tables[/bold]",
+        border_style="yellow",
+    )
+
+
+def render_revision_steps(steps: Iterable[RevisionStep]) -> RenderableType:
+    items = list(steps)
+    if not items:
+        return Panel.fit("Nothing to upgrade.", title="No Action", border_style="yellow")
+    table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
+    table.add_column("Status")
+    table.add_column("Database", style="bold")
+    table.add_column("Revision")
+    table.add_column("Description")
+    for step in items:
+        table.add_row(
+            _status_text(step.status), ", ".join(step.roles), step.revision, step.description
+        )
+    return table
+
+
+def render_revision_steps_summary(steps: Iterable[RevisionStep], *, dry_run: bool) -> Panel:
+    items = list(steps)
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(style="bold cyan")
+    grid.add_column()
+    grid.add_row("Revisions", str(len(items)))
+    grid.add_row("Summary", f"{'Planned' if dry_run else 'Applied'} {len(items)} revision(s).")
+    return Panel.fit(
+        grid, title="[bold]Summary[/bold]", border_style="cyan" if dry_run else "green"
+    )
 
 
 def render_doctor_checks(checks: Iterable[DoctorCheck]) -> RenderableType:

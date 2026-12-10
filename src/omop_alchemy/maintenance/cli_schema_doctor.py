@@ -15,6 +15,7 @@ from .cli_foreign_keys import (
     collect_foreign_key_trigger_status,
     validate_foreign_key_constraints,
 )
+from .cli_migrate import collect_revision_status
 from .cli_schema_info import (
     MaintenanceInfo,
     collect_maintenance_info,
@@ -65,6 +66,7 @@ class DoctorReport:
 def _build_recommendations(
     *,
     info: MaintenanceInfo,
+    schema_revision_stale: bool,
     reconciliation: SchemaReconciliationReport | None,
     foreign_key_status: tuple[ForeignKeyStatusResult, ...] | None,
     foreign_key_validation: ForeignKeyValidationReport | None,
@@ -81,6 +83,15 @@ def _build_recommendations(
             )
         )
         return tuple(recommendations)
+
+    if schema_revision_stale:
+        recommendations.append(
+            DoctorRecommendation(
+                status=Status.WARNING,
+                summary="A database does not record the schema revision this version expects.",
+                action="Run `omop-alchemy migrate status`, then `omop-alchemy migrate upgrade`.",
+            )
+        )
 
     if info.missing_table_count:
         recommendations.append(
@@ -230,6 +241,7 @@ def collect_doctor_report(
     reconciliation: SchemaReconciliationReport | None = None
     foreign_key_status: tuple[ForeignKeyStatusResult, ...] | None = None
     foreign_key_validation: ForeignKeyValidationReport | None = None
+    schema_revision_stale = False
 
     if info.connection_ready:
         missing_table_count = info.missing_table_count or 0
@@ -241,6 +253,21 @@ def collect_doctor_report(
                     "All selected ORM-managed tables exist."
                     if missing_table_count == 0
                     else f"{missing_table_count} selected table(s) are missing."
+                ),
+            )
+        )
+
+        revisions = collect_revision_status(context)
+        stale = [item for item in revisions if item.status == Status.MISMATCH]
+        schema_revision_stale = bool(stale)
+        checks.append(
+            DoctorCheck(
+                name="schema revision",
+                status=Status.WARNING if stale else Status.PASSED,
+                detail=(
+                    stale[0].detail
+                    if stale
+                    else "Every database is at the revision this version expects."
                 ),
             )
         )
@@ -406,6 +433,7 @@ def collect_doctor_report(
         checks=tuple(checks),
         recommendations=_build_recommendations(
             info=info,
+            schema_revision_stale=schema_revision_stale,
             reconciliation=reconciliation,
             foreign_key_status=foreign_key_status,
             foreign_key_validation=foreign_key_validation,
