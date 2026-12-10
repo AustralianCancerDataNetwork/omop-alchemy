@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import typer
+from oa_configurator import load_stack_config
 from oa_configurator.migrations import (
     HEAD,
     MigrationError,
@@ -22,11 +23,13 @@ from ..migrate import (
     UPGRADE_HINT,
     database_is_new,
     migration_extras,
+    orphaned_version_tables,
 )
 from ._cli_utils import Status, dry_status, omop_command
 from .context import MaintenanceContext
 from .ui import (
     console,
+    render_orphaned_version_tables,
     render_revision_status,
     render_revision_steps,
     render_revision_steps_summary,
@@ -84,7 +87,7 @@ class RevisionStep:
 
 
 def collect_revision_status(context: MaintenanceContext) -> tuple[DatabaseRevision, ...]:
-    """The recorded and expected revision of each distinct database of *context*."""
+    """The recorded and expected revision of each engine of *context*."""
     states = {
         RevisionState.MATCHED: Status.MATCHED,
         RevisionState.NEW: Status.READY,
@@ -104,10 +107,20 @@ def collect_revision_status(context: MaintenanceContext) -> tuple[DatabaseRevisi
     return tuple(found)
 
 
+def collect_orphaned_version_tables(context: MaintenanceContext) -> tuple[str, ...]:
+    """Version tables on the databases of *context* that no configured CDM entry accounts for."""
+    stack = load_stack_config()
+    return tuple(
+        sorted(
+            {name for engine in context.engines for name in orphaned_version_tables(stack, engine)}
+        )
+    )
+
+
 def _migrate_databases(
     context: MaintenanceContext, *, target: str, dry_run: bool
 ) -> tuple[RevisionStep, ...]:
-    """Bring each database to *target*, or list what would run.
+    """Bring each engine's tables to *target*, or list what would run.
 
     A database with no recorded revision and no tables is stamped at *target* rather than replayed.
     """
@@ -147,6 +160,9 @@ def status_command(context: MaintenanceContext) -> None:
     found = collect_revision_status(context)
     console.print(render_revision_status(found))
     console.print(render_revision_summary(found))
+    orphans = collect_orphaned_version_tables(context)
+    if orphans:
+        console.print(render_orphaned_version_tables(orphans))
     if any(item.status == Status.MISMATCH for item in found):
         raise typer.Exit(1)
 

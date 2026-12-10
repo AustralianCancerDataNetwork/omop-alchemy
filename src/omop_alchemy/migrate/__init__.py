@@ -1,9 +1,10 @@
 """Schema revisions of a CDM database and the checks that compare a database with the installed code.
 
-Each database records its revision in a version table in the omop-alchemy
-maintenance schema. A colocated deployment has one database and a split one
-has two, each versioned on its own. Revisions are ``versions/NNNN_slug.py``
-and use :mod:`omop_alchemy.migrate.steps`.
+Each engine of a database entry records its revision in a version table of its
+own in the omop-alchemy maintenance schema. A colocated deployment has one
+engine. A split one has two, whether the vocabulary is on another database or
+on the same one under another user, and each is versioned on its own.
+Revisions are ``versions/NNNN_slug.py`` and use :mod:`omop_alchemy.migrate.steps`.
 """
 
 from __future__ import annotations
@@ -11,14 +12,21 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+import sqlalchemy as sa
 from oa_configurator import (
     Bindable,
+    CDMDatabaseConfig,
     ResolvedDatabase,
+    Role,
+    StackConfig,
+    connection_key,
     create_db,
+    database_config_name_of,
     open_connection,
     physical_schema_of,
+    role_of,
 )
-from oa_configurator.migrations import MigrationSpec, ensure_revision
+from oa_configurator.migrations import MigrationSpec, ensure_revision, version_table_name
 from orm_loader.helpers import Base
 
 from ..config import MAINTENANCE_SCHEMA, maintenance_schema_claims
@@ -29,7 +37,7 @@ __all__ = [
     "MIGRATE_COMMAND",
     "SPEC",
     "UPGRADE_HINT",
-    "VERSION_TABLE",
+    "VERSION_TABLE_PREFIX",
     "check_schema_revision",
     "create_cdm_database",
     "database_is_new",
@@ -38,7 +46,16 @@ __all__ = [
 
 MIGRATE_COMMAND = "omop-alchemy migrate"
 UPGRADE_HINT = f"Run `{MIGRATE_COMMAND} upgrade`."
-VERSION_TABLE = "omop_alchemy_alembic_version"
+VERSION_TABLE_PREFIX = "omop_alchemy_alembic_version"
+
+
+def _version_table(bind: Bindable) -> str:
+    entry = database_config_name_of(bind)
+    if entry is None:
+        raise ValueError(
+            "The schema revision is recorded per database entry, so the bind must come from create_cdm_engines()."
+        )
+    return version_table_name(VERSION_TABLE_PREFIX, entry, role_of(bind) or Role.PRIMARY)
 
 
 def _version_table_schema(bind: Bindable) -> str | None:
@@ -48,9 +65,61 @@ def _version_table_schema(bind: Bindable) -> str | None:
 SPEC = MigrationSpec(
     name="CDM database",
     versions=Path(__file__).parent / "versions",
-    version_table=VERSION_TABLE,
+    version_table=_version_table,
     version_table_schema=_version_table_schema,
 )
+
+
+def orphaned_version_tables(stack: StackConfig, engine: sa.Engine) -> tuple[str, ...]:
+    """Version tables on *engine*'s database that no configured CDM entry accounts for.
+
+    A version table is named after its entry, so renaming an entry leaves the
+    old table behind and the entry itself unversioned.
+
+    Parameters
+    ----------
+    stack : StackConfig
+        The configuration whose CDM entries are checked.
+    engine : sqlalchemy.Engine
+        One engine of a CDM deployment, with the maintenance schema claimed.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Names of the unaccounted version tables, sorted.
+    """
+    here = connection_key(engine.url)
+    expected = {
+        name
+        for entry_name, entry in stack.databases.items()
+        if isinstance(entry, CDMDatabaseConfig)
+        for name in _entry_version_tables(stack, entry_name, entry, here)
+    }
+    found = sa.inspect(engine).get_table_names(
+        schema=physical_schema_of(engine, schema_tag=MAINTENANCE_SCHEMA)
+    )
+    return tuple(
+        sorted(
+            name for name in found if name.startswith(VERSION_TABLE_PREFIX) and name not in expected
+        )
+    )
+
+
+def _entry_version_tables(
+    stack: StackConfig, entry_name: str, entry: CDMDatabaseConfig, here: str
+) -> set[str]:
+    """The version tables *entry*'s engines keep on the database addressed by *here*."""
+    connections = {
+        role: stack.connections[connection]
+        for role, (connection, _) in entry.role_placements().items()
+    }
+    primary, vocab = connections[Role.PRIMARY], connections[Role.VOCAB]
+    names = set()
+    if primary.physical_key() == here:
+        names.add(version_table_name(VERSION_TABLE_PREFIX, entry_name))
+    if vocab.physical_identity() != primary.physical_identity() and vocab.physical_key() == here:
+        names.add(version_table_name(VERSION_TABLE_PREFIX, entry_name, Role.VOCAB))
+    return names
 
 
 def migration_extras(hosted_tags: Iterable[str]) -> dict[str, frozenset[str]]:

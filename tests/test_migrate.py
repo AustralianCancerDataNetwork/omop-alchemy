@@ -11,18 +11,23 @@ import pytest
 import sqlalchemy as sa
 import typer.testing
 from oa_configurator import (
+    CDMDatabaseConfig,
     ConnectionConfig,
     ResolvedCDMDatabase,
+    Resolver,
     Role,
+    StackConfig,
     create_db,
     physical_schema_of,
 )
+from oa_configurator.domains.resources.schema import ResolvedConnection
 from oa_configurator.migrations import (
     HEAD,
     current_revision,
     head_revision,
     upgrade,
     validate_chain,
+    version_table_name,
 )
 from orm_loader.helpers import Base
 
@@ -34,11 +39,13 @@ from omop_alchemy.maintenance.cli_schema_doctor import collect_doctor_report
 from omop_alchemy.maintenance.context import MaintenanceContext
 from omop_alchemy.migrate import (
     SPEC,
-    VERSION_TABLE,
+    VERSION_TABLE_PREFIX,
+    _entry_version_tables,
     check_schema_revision,
     create_cdm_database,
     database_is_new,
     migration_extras,
+    orphaned_version_tables,
 )
 
 runner = typer.testing.CliRunner()
@@ -71,16 +78,24 @@ def split_resolved(directory: Path) -> ResolvedCDMDatabase:
     )
 
 
+def version_table(engine: sa.Engine) -> str:
+    """The qualified name of the table recording *engine*'s revision."""
+    schema = physical_schema_of(engine, schema_tag=MAINTENANCE_SCHEMA)
+    name = SPEC.table_name(engine)
+    return f"{schema}.{name}" if schema else name
+
+
 def set_revision(engine: sa.Engine, revision: str) -> None:
     with engine.begin() as connection:
         connection.execute(
-            sa.text(f"UPDATE {VERSION_TABLE} SET version_num = :revision"), {"revision": revision}
+            sa.text(f"UPDATE {version_table(engine)} SET version_num = :revision"),
+            {"revision": revision},
         )
 
 
 def drop_version_table(engine: sa.Engine) -> None:
     with engine.begin() as connection:
-        connection.execute(sa.text(f"DROP TABLE {VERSION_TABLE}"))
+        connection.execute(sa.text(f"DROP TABLE {version_table(engine)}"))
 
 
 @pytest.fixture
@@ -174,6 +189,164 @@ def test_hosted_roles_follow_the_database(tmp_path, fresh_resolved, fresh_engine
         split = MaintenanceContext(resolved=resolved, engine=primary, vocab_engine=vocab)
         assert split.hosted_roles(primary) == (Role.PRIMARY.value, Role.RESULTS.value)
         assert split.hosted_roles(vocab) == (Role.VOCAB.value,)
+
+
+def test_each_database_entry_records_its_revision_in_a_table_of_its_own(fresh_resolved):
+    with cdm_engines(fresh_resolved) as (primary, _):
+        assert SPEC.table_name(primary) == version_table_name(
+            VERSION_TABLE_PREFIX, fresh_resolved.name
+        )
+
+
+def test_a_bind_not_built_for_an_entry_cannot_be_versioned():
+    engine = sa.create_engine("sqlite://")
+    with pytest.raises(ValueError, match="create_cdm_engines"):
+        SPEC.table_name(engine)
+
+
+def postgres_stack_for_users(primary_user: str, vocab_user: str) -> StackConfig:
+    """One Postgres database addressed by two connection entries under different users."""
+
+    def entry(user: str) -> ConnectionConfig:
+        return ConnectionConfig(
+            dialect="postgresql+psycopg",
+            host="db.example",
+            port=5432,
+            database_name="cdm",
+            user=user,
+        )
+
+    return StackConfig.for_session(
+        connections={"primary": entry(primary_user), "vocab": entry(vocab_user)},
+        databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
+    )
+
+
+@pytest.fixture
+def one_file_two_engines(tmp_path, monkeypatch):
+    """A CDM entry whose primary and vocab engines address one SQLite file, as two logins would one database."""
+    monkeypatch.setattr(ResolvedConnection, "uses_same_engine_as", lambda self, other: False)
+    path = str(tmp_path / "shared.db")
+    stack = StackConfig.for_session(
+        connections={
+            name: ConnectionConfig(dialect="sqlite", database_name=path, test_only=True)
+            for name in ("primary", "vocab")
+        },
+        databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
+    )
+    return stack, resolve_cdm(stack, "cdm")
+
+
+def test_two_engines_on_one_database_each_record_their_own_revision(one_file_two_engines):
+    _, resolved = one_file_two_engines
+    with cdm_engines(resolved) as (primary, vocab):
+        assert primary is not vocab
+        assert SPEC.table_name(vocab) == version_table_name(
+            VERSION_TABLE_PREFIX, resolved.name, Role.VOCAB
+        )
+        assert SPEC.table_name(primary) != SPEC.table_name(vocab)
+        assert current_revision(SPEC, primary) == current_revision(SPEC, vocab) == "0001"
+        set_revision(vocab, "9999")
+    with pytest.raises(SchemaVersionError):
+        create_cdm_engines(resolved)
+
+
+def test_two_engines_on_one_database_serve_their_own_roles(one_file_two_engines):
+    _, resolved = one_file_two_engines
+    with cdm_engines(resolved) as (primary, vocab):
+        context = MaintenanceContext(resolved=resolved, engine=primary, vocab_engine=vocab)
+        assert context.engines == (primary, vocab)
+        assert context.hosted_roles(primary) == (Role.PRIMARY.value, Role.RESULTS.value)
+        assert context.hosted_roles(vocab) == (Role.VOCAB.value,)
+
+
+def test_both_version_tables_of_two_logins_on_one_database_are_accounted_for():
+    stack = postgres_stack_for_users("reader", "writer")
+    entry = CDMDatabaseConfig(connection="primary", vocab_connection="vocab")
+    here = stack.connections["primary"].physical_key()
+    assert _entry_version_tables(stack, "cdm", entry, here) == {
+        version_table_name(VERSION_TABLE_PREFIX, "cdm"),
+        version_table_name(VERSION_TABLE_PREFIX, "cdm", Role.VOCAB),
+    }
+
+
+def duckdb_stack(path: Path, *names: str) -> StackConfig:
+    """One DuckDB file holding one CDM entry per name, each in a schema of its own."""
+    return StackConfig.for_session(
+        connections={"file": ConnectionConfig(dialect="duckdb", database_name=str(path))},
+        databases={name: CDMDatabaseConfig(connection="file", cdm_schema=name) for name in names},
+    )
+
+
+def resolve_cdm(stack: StackConfig, name: str) -> ResolvedCDMDatabase:
+    resolved = Resolver(stack).resolve_database(name)
+    assert isinstance(resolved, ResolvedCDMDatabase)
+    return resolved
+
+
+@pytest.mark.duckdb
+@pytest.mark.db_dialect
+def test_entries_on_one_database_are_versioned_and_gated_independently(tmp_path):
+    stack = duckdb_stack(tmp_path / "shared.duckdb", "cdm_a", "cdm_b")
+    resolved_a, resolved_b = resolve_cdm(stack, "cdm_a"), resolve_cdm(stack, "cdm_b")
+
+    with cdm_engines(resolved_a) as (engine_a, _), cdm_engines(resolved_b) as (engine_b, _):
+        assert SPEC.table_name(engine_a) != SPEC.table_name(engine_b)
+        inspector = sa.inspect(engine_a)
+        maintenance = physical_schema_of(engine_a, schema_tag=MAINTENANCE_SCHEMA)
+        assert {
+            SPEC.table_name(engine_a),
+            SPEC.table_name(engine_b),
+        } <= set(inspector.get_table_names(schema=maintenance))
+        set_revision(engine_b, "9999")
+
+    with cdm_engines(resolved_a):
+        pass
+    with pytest.raises(SchemaVersionError):
+        create_cdm_engines(resolved_b)
+
+
+def test_a_renamed_entry_leaves_an_orphaned_version_table(tmp_path):
+    path = tmp_path / "renamed.db"
+    stack = StackConfig.for_session(
+        connections={"file": ConnectionConfig(dialect="sqlite", database_name=str(path))},
+        databases={"before": CDMDatabaseConfig(connection="file")},
+    )
+    with cdm_engines(resolve_cdm(stack, "before")) as (primary, _):
+        assert orphaned_version_tables(stack, primary) == ()
+
+        renamed = StackConfig.for_session(
+            connections=stack.connections, databases={"after": CDMDatabaseConfig(connection="file")}
+        )
+        assert orphaned_version_tables(renamed, primary) == (
+            version_table_name(VERSION_TABLE_PREFIX, "before"),
+        )
+
+
+def test_status_lists_orphaned_version_tables(tmp_path, monkeypatch):
+    before = StackConfig.for_session(
+        connections={
+            "file": ConnectionConfig(dialect="sqlite", database_name=str(tmp_path / "cli.db"))
+        },
+        databases={"before": CDMDatabaseConfig(connection="file")},
+    )
+    renamed = StackConfig.for_session(
+        connections=before.connections, databases={"after": CDMDatabaseConfig(connection="file")}
+    )
+    monkeypatch.setattr(
+        "omop_alchemy.config.get_cdm_context",
+        lambda database=None: (
+            type("Config", (), {"cdm_db": "before", "athena_source_path": None})(),
+            resolve_cdm(before, "before"),
+        ),
+    )
+    monkeypatch.setattr("omop_alchemy.maintenance.cli_migrate.load_stack_config", lambda: renamed)
+    runner.invoke(app, ["migrate", "upgrade"])
+
+    result = runner.invoke(app, ["migrate", "status"])
+
+    assert "Orphaned version tables" in result.output
+    assert version_table_name(VERSION_TABLE_PREFIX, "before") in result.output
 
 
 def write_toy_revisions(directory: Path) -> None:
@@ -325,7 +498,7 @@ def test_schema_tags_resolve_to_physical_schemas(tmp_path, fresh_duckdb_resolved
     with cdm_engines(fresh_duckdb_resolved, enforce_revision=False) as (primary, _):
         upgrade(spec, primary, extras=migration_extras(role.value for role in Role))
         maintenance = physical_schema_of(primary, schema_tag=MAINTENANCE_SCHEMA)
-        assert sa.inspect(primary).has_table(VERSION_TABLE, schema=maintenance)
+        assert sa.inspect(primary).has_table(SPEC.table_name(primary), schema=maintenance)
         inspector = sa.inspect(primary)
         for tag in (Role.PRIMARY, Role.VOCAB):
             schema = physical_schema_of(primary, schema_tag=tag)

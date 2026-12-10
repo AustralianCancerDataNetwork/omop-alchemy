@@ -6,7 +6,11 @@ Each CDM database records the schema revision it is at, and `omop-alchemy migrat
 
 A revision changes tables and columns. Indexes are not versioned: `indexes enable` and `indexes disable` manage them, and `reconcile-schema` reports a missing or changed one.
 
-The revision is stored in the table `omop_alchemy_alembic_version` in the `omop_alchemy_maintenance` schema of each database. A colocated deployment has one database and one revision. A split deployment has two, primary and vocabulary, and each is versioned on its own. A revision only changes tables whose role the database it runs on hosts.
+The revision is stored per engine of a database entry, in a table named `omop_alchemy_alembic_version_<entry>` in the `omop_alchemy_maintenance` schema. A split deployment has a second engine for the vocabulary, on another database or on the same one under another user. It records its revision in `omop_alchemy_alembic_version_<entry>__vocab`, and `migrate` applies each engine's revisions with that engine's login, to the tables it serves. The entry name is shortened with a hash when the table name would exceed 63 characters. Several CDM entries can share one database, for example one connection with a schema each. Each has its own version table, so each entry is checked and upgraded on its own.
+
+A colocated entry has one database and one revision. A split entry has two, primary and vocabulary, and each is versioned on its own. When both connections address the same database as different users, it is one database. A revision only changes tables whose role the database it runs on hosts.
+
+Renaming an entry leaves its version table behind, and the entry then reports tables but no recorded revision. `omop-alchemy migrate status` lists any version table that no configured entry accounts for. Record the revision under the new name with `omop-alchemy migrate stamp`, or rename the table by hand.
 
 ## The check on every connection
 

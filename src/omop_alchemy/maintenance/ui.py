@@ -476,6 +476,18 @@ def render_revision_summary(found: Iterable[DatabaseRevision]) -> Panel:
     return Panel.fit(grid, title="[bold]Summary[/bold]", border_style="red" if behind else "green")
 
 
+def render_orphaned_version_tables(names: Iterable[str]) -> Panel:
+    listed = "\n".join(f"  {name}" for name in names)
+    return Panel.fit(
+        "No configured database entry records its revision in:\n"
+        f"{listed}\n"
+        "If an entry was renamed, run `omop-alchemy migrate stamp <revision>` under the new "
+        "name, or rename the table by hand.",
+        title="[bold]Orphaned version tables[/bold]",
+        border_style="yellow",
+    )
+
+
 def render_revision_steps(steps: Iterable[RevisionStep]) -> RenderableType:
     items = list(steps)
     if not items:

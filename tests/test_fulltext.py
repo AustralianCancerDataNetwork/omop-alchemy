@@ -4,9 +4,12 @@ from oa_configurator import (
     SCHEMA_TRANSLATE_MAP_KEY,
     CDMDatabaseConfig,
     ConnectionConfig,
+    ResolvedCDMDatabase,
+    Resolver,
     StackConfig,
 )
 from oa_configurator import Role as SchemaRole
+from oa_configurator.migrations import HEAD, stamp
 from sqlalchemy.dialects import postgresql
 from typer.testing import CliRunner
 
@@ -16,6 +19,7 @@ from omop_alchemy.backends import (
 )
 from omop_alchemy.cdm.model.vocabulary.concept import Concept
 from omop_alchemy.cdm.model.vocabulary.concept_synonym import Concept_Synonym
+from omop_alchemy.config import create_cdm_engines
 from omop_alchemy.maintenance._cli_utils import Status
 from omop_alchemy.maintenance.cli import app
 from omop_alchemy.maintenance.cli_fulltext import (
@@ -26,7 +30,7 @@ from omop_alchemy.maintenance.cli_fulltext import (
     populate_fulltext_columns,
 )
 from omop_alchemy.maintenance.context import MaintenanceContext
-from omop_alchemy.migrate import create_cdm_database
+from omop_alchemy.migrate import SPEC
 from tests.conftest import fake_maintenance_context
 
 runner = CliRunner()
@@ -198,7 +202,6 @@ def test_fulltext_install_cli_passes_options(monkeypatch, pg_db):
     connection's own test_only.
     """
 
-    create_cdm_database(pg_db.resolved)
     calls: dict[str, object] = {}
 
     url = sa.engine.make_url(pg_db.connection.engine.url)
@@ -220,6 +223,15 @@ def test_fulltext_install_cli_passes_options(monkeypatch, pg_db):
         "omop_alchemy.config.load_stack_config",
         lambda: cfg,
     )
+    resolved = Resolver(cfg).resolve_database("cdm_db")
+    assert isinstance(resolved, ResolvedCDMDatabase)
+    engines = create_cdm_engines(resolved, register_claims=False, enforce_revision=False)
+    try:
+        # The shared test database already holds tables, so only the entry's own record is missing.
+        stamp(SPEC, engines[0], HEAD)
+    finally:
+        for engine in dict.fromkeys(engines):
+            engine.dispose()
 
     def fake_install_fulltext_columns(
         engine: object,
