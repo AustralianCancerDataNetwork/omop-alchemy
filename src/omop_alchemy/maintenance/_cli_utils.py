@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Any, Concatenate
 
 import typer
+from oa_configurator.migrations import MigrationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..backends import BackendNotSupportedError
@@ -109,6 +110,7 @@ def omop_command[**P, R](
     dry_run: bool = False,
     mode_label: str | None = None,
     writes: bool = True,
+    enforce_revision: bool = True,
 ) -> Callable[[Callable[Concatenate[MaintenanceContext, P], R]], Callable[P, R]]:
     """Decorator that eliminates CLI boilerplate for every omop-alchemy command. Changes the
     typer signature to remove the context parameter and add a ``--database`` option.
@@ -133,6 +135,9 @@ def omop_command[**P, R](
         genuinely read-only command so it can run against a legacy, unbaselined
         database without rasing the adoption-drift error the calling command
         is meant to run *before*. Complements _NON_WRITING_MODES.
+    enforce_revision : bool, optional
+        Whether the engines refuse a database whose schema revision is not the
+        installed one. False for the commands that diagnose or change the revision.
     """
 
     def decorator(func: Callable[Concatenate[MaintenanceContext, P], R]) -> Callable[P, R]:
@@ -151,7 +156,9 @@ def omop_command[**P, R](
 
                 pkg_config, resolved = get_cdm_context(_database)
                 engine, vocab_engine = create_cdm_engines(
-                    resolved, register_claims=_register_claims
+                    resolved,
+                    register_claims=_register_claims,
+                    enforce_revision=enforce_revision,
                 )
                 conn = MaintenanceContext(
                     resolved=resolved,
@@ -177,7 +184,7 @@ def omop_command[**P, R](
                 finally:
                     for owned in conn.engines:
                         owned.dispose()
-            except (RuntimeError, SQLAlchemyError) as exc:
+            except (RuntimeError, MigrationError, SQLAlchemyError) as exc:
                 handle_error(exc)
 
         # Rebuild the Typer-visible signature:
@@ -227,7 +234,7 @@ def handle_error(exc: Exception) -> None:
     if isinstance(exc, BackendNotSupportedError):
         console.print(render_error(f"Not supported: {exc}"))
         raise typer.Exit(code=1) from exc
-    if isinstance(exc, RuntimeError):
+    if isinstance(exc, (RuntimeError, MigrationError)):
         console.print(render_error(str(exc)))
         raise typer.Exit(code=1) from exc
     if isinstance(exc, SQLAlchemyError):

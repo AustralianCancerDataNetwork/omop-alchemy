@@ -46,7 +46,9 @@ def _patched_config(monkeypatch):
         pkg_config = types.SimpleNamespace(cdm_db="cdm_db", athena_source_path=None)
         return pkg_config, _FakeResolved()
 
-    def _fake_create_cdm_engines(resolved, *, register_claims: bool = True):
+    def _fake_create_cdm_engines(
+        resolved, *, register_claims: bool = True, enforce_revision: bool = True
+    ):
         captured["register_claims"] = register_claims
         engine = _FakeEngine()
         return engine, engine

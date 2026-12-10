@@ -16,13 +16,13 @@ from oa_configurator import (
     Role,
     UnregisteredSchemaTagError,
     claimed_schema_tags,
+    create_tables,
     declared_schema_tags,
     physical_schema_of,
     qualified,
 )
 from orm_loader.backends import STAGING_SCHEMA, resolve_backend
 from orm_loader.backends.base import ForeignKeyViolationError
-from orm_loader.helpers import create_tables
 from orm_loader.tables.typing import FileTableProtocol
 from rich.progress import (
     BarColumn,

@@ -112,7 +112,7 @@ def get_cdm_context(database: str | None = None) -> tuple[OmopAlchemyConfig, Res
     return pkg_config, resolved
 
 
-def _maintenance_schema_claims() -> list[SchemaClaim]:
+def maintenance_schema_claims() -> list[SchemaClaim]:
     """Schema claims every engine doing maintenance work needs, on both engines."""
     return [
         SchemaClaim(
@@ -125,12 +125,17 @@ def _maintenance_schema_claims() -> list[SchemaClaim]:
 
 
 def create_cdm_engines(
-    resolved: ResolvedCDMDatabase, *, register_claims: bool = True
+    resolved: ResolvedCDMDatabase,
+    *,
+    register_claims: bool = True,
+    enforce_revision: bool = True,
 ) -> tuple[sa.Engine, sa.Engine]:
     """Create ``(primary, vocab)`` with the maintenance schemas claimed on both.
 
     The vocabulary engine is the primary engine itself when the vocabulary
-    is not on its own database.
+    is not on its own database. Each database must record the schema revision
+    of the installed omop-alchemy, so every consumer that builds its engines
+    here gets the same check.
 
     Parameters
     ----------
@@ -141,12 +146,32 @@ def create_cdm_engines(
         - For read-only access: False. Does not require CREATE privilege
         - For read/write access: True. Requires CREATE privilege, and will
         raise if the staging schema is already claimed by another package.
+        A new database is stamped with the current revision only when True.
+    enforce_revision : bool, optional
+        Check each database's recorded schema revision. False for the commands
+        that diagnose or change the revision themselves.
 
     Returns
     -------
     tuple[sqlalchemy.Engine, sqlalchemy.Engine]
+
+    Raises
+    ------
+    omop_alchemy.errors.SchemaVersionError
+        If a database is unversioned but holds tables, behind head, or ahead of it.
     """
-    return resolved.create_engines(
-        schema_claims=_maintenance_schema_claims(),
+    engines = resolved.create_engines(
+        schema_claims=maintenance_schema_claims(),
         register_claims=register_claims,
     )
+    if enforce_revision:
+        from .migrate import check_schema_revision
+
+        try:
+            for engine in dict.fromkeys(engines):
+                check_schema_revision(engine, writable=register_claims)
+        except BaseException:
+            for engine in dict.fromkeys(engines):
+                engine.dispose()
+            raise
+    return engines

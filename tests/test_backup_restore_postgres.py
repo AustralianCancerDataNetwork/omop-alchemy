@@ -77,7 +77,7 @@ def _create_target(pg_db, role_schemas):
     )
     resolved = Resolver(stack).resolve_database(config_name)
     assert isinstance(resolved, ResolvedCDMDatabase)
-    primary, vocab = create_cdm_engines(resolved, register_claims=False)
+    primary, vocab = create_cdm_engines(resolved, register_claims=False, enforce_revision=False)
     context = MaintenanceContext(
         resolved=resolved,
         engine=primary,
@@ -107,7 +107,7 @@ def _drop_target(target_url):
 def _source_context(pg_db, role_schemas):
     resolved = resolve_with_role_schemas(pg_db.resolved, role_schemas)
     assert isinstance(resolved, ResolvedCDMDatabase)
-    primary, vocab = create_cdm_engines(resolved)
+    primary, vocab = create_cdm_engines(resolved, enforce_revision=False)
     return (
         resolved,
         primary,
@@ -191,7 +191,7 @@ def test_current_plain_backup_restores_and_registers_non_test_target(pg_db, tmp_
                 == 17
             )
 
-        check_primary, check_vocab = create_cdm_engines(target_resolved)
+        check_primary, check_vocab = create_cdm_engines(target_resolved, enforce_revision=False)
         check_primary.dispose()
         if check_vocab is not check_primary:
             check_vocab.dispose()
@@ -251,7 +251,9 @@ def test_old_plain_backup_restores_data_then_reports_acknowledgment(pg_db, tmp_p
                     new_physical_schema=schema,
                     reason=f"restored from {backup_path}",
                 )
-        registered_primary, registered_vocab = create_cdm_engines(target_context.resolved)
+        registered_primary, registered_vocab = create_cdm_engines(
+            target_context.resolved, enforce_revision=False
+        )
         registered_primary.dispose()
         if registered_vocab is not registered_primary:
             registered_vocab.dispose()

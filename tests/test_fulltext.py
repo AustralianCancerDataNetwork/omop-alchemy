@@ -26,6 +26,7 @@ from omop_alchemy.maintenance.cli_fulltext import (
     populate_fulltext_columns,
 )
 from omop_alchemy.maintenance.context import MaintenanceContext
+from omop_alchemy.migrate import create_cdm_database
 from tests.conftest import fake_maintenance_context
 
 runner = CliRunner()
@@ -197,6 +198,7 @@ def test_fulltext_install_cli_passes_options(monkeypatch, pg_db):
     connection's own test_only.
     """
 
+    create_cdm_database(pg_db.resolved)
     calls: dict[str, object] = {}
 
     url = sa.engine.make_url(pg_db.connection.engine.url)

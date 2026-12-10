@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import sqlalchemy as sa
 from oa_configurator import (
     ResolvedCDMDatabase,
+    Role,
     claimed_schema_tags,
     physical_schema_of,
     referred_schema_tag,
@@ -63,6 +64,15 @@ class MaintenanceContext:
         return self.resolved.route_for_schema_tag(
             schema_tag, vocab=self.vocab_engine, primary=self.engine
         )
+
+    def hosted_roles(self, engine: sa.Engine) -> tuple[str, ...]:
+        """Return the roles whose tables live on *engine*'s database.
+
+        A colocated deployment returns every role for its one engine. A split
+        deployment returns the primary roles for one engine and the vocab role
+        for the other.
+        """
+        return tuple(role.value for role in Role if self.engine_for(role.value) is engine)
 
     def targets(self, tables: Iterable[MaintenanceTable]) -> list[TableTarget]:
         """Engine, physical schema and foreign-key feasibility for each table."""

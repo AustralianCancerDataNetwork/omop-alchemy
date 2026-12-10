@@ -26,6 +26,7 @@ from omop_alchemy.maintenance.cli_vocab import (
     load_vocab_source,
 )
 from omop_alchemy.maintenance.context import MaintenanceContext
+from omop_alchemy.migrate import create_cdm_database
 from tests.conftest import (
     _ATHENA_FIXTURE_DATA,
     ATHENA_SYNONYM_NAMES,
@@ -45,6 +46,7 @@ def pg_engine(pg_unscoped_resolved):
     here loads vocabulary data via load_vocab_source(), which (like every
     real CLI command) expects to run on an engine built through
     create_cdm_engines()."""
+    create_cdm_database(pg_unscoped_resolved)
     engine, _ = create_cdm_engines(pg_unscoped_resolved)
     yield engine
     engine.dispose()
