@@ -1,5 +1,7 @@
 # OMOP Alchemy
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25237372.svg)](https://doi.org/10.5281/zenodo.25237372)
+
 **OMOP Alchemy** provides a canonical, typed, SQLAlchemy-first representation of the [OHDSI OMOP Common Data Model (CDM)](https://ohdsi.github.io/CommonDataModel/).
 
 It is designed to support fluency for **research-ready analytics, validation, and exploration** of OMOP data using modern Python tooling, without imposing ETL conventions or execution-time side effects.
@@ -69,3 +71,7 @@ omop-config configure omop_alchemy
 ```
 
 See [Configuration](docs/getting-started/configuration.md) for full details.
+
+## Citation
+
+If you use omop-alchemy, please cite it using the metadata in [`CITATION.cff`](CITATION.cff). GitHub's **Cite this repository** button gives the citation in APA and BibTeX formats. Releases are archived on Zenodo: [10.5281/zenodo.25237372](https://doi.org/10.5281/zenodo.25237372) refers to all versions, and each archived release also has its own DOI.
