@@ -5,14 +5,22 @@ from typing import NamedTuple
 import pytest
 import sqlalchemy as sa
 import sqlalchemy.orm as so
-from oa_configurator import ResolvedCDMDatabase, Role, physical_schema_of, qualified
+from oa_configurator import (
+    UNRECOGNIZED_TYPE,
+    ResolvedCDMDatabase,
+    Role,
+    physical_schema_of,
+    qualified,
+)
 from oa_configurator.testing import DIALECT_PARAMS, isolated_test_schema, scoped_test_schema
+from sqlalchemy.exc import SAWarning
 
 from omop_alchemy.backends.sqlite import SQLiteBackend
 from omop_alchemy.cdm.base.indexing import omop_index_name
 from omop_alchemy.cdm.model.clinical import Person
 from omop_alchemy.cdm.model.structural.episode import Episode
 from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Class, Domain, Vocabulary
+from omop_alchemy.maintenance._cli_utils import Status
 from omop_alchemy.maintenance.cli_indexes import _manage_indexes
 from omop_alchemy.maintenance.cli_schema import _create_missing_tables
 from omop_alchemy.maintenance.cli_schema_reconcile import is_blocking_issue, reconcile_schema
@@ -358,6 +366,46 @@ def test_reconcile_schema_catches_genuine_drift_in_a_functional_index(pg_db):
         issues = _index_issues(report)
         assert len(issues) == 1
         assert issues[0].status == "mismatch"
+
+
+@pytest.mark.postgresql
+@pytest.mark.db_dialect
+def test_reconcile_schema_warns_that_an_unrecognized_column_type_was_not_compared(pg_db):
+    """A column whose database type SQLAlchemy does not know reflects as NullType.
+    Its type cannot be compared, so it is reported as a nonblocking warning, not
+    as a crash or a mismatch.
+    """
+    with scoped_test_schema(pg_db.resolved, prefix="reconcile_unrecognized_type") as scoped:
+        engine, resolved = scoped.engine, scoped.resolved
+        context = MaintenanceContext(
+            resolved=require_cdm(resolved), engine=engine, vocab_engine=engine
+        )
+        _create_missing_tables(context)
+        with engine.begin() as connection:
+            person = qualified(
+                connection,
+                "person",
+                physical_schema=physical_schema_of(connection, schema_tag=Role.PRIMARY),
+            )
+            connection.exec_driver_sql(f"ALTER TABLE {person} DROP COLUMN person_source_value")
+            connection.exec_driver_sql(f"ALTER TABLE {person} ADD COLUMN person_source_value point")
+
+        with pytest.warns(SAWarning, match="Did not recognize type"):
+            report = reconcile_schema(context)
+
+        issues = [
+            issue
+            for issue in report.issues
+            if issue.table_name == "person"
+            and issue.component == "column"
+            and issue.object_name == "person_source_value"
+        ]
+        assert len(issues) == 1
+        assert issues[0].status == Status.WARNING
+        assert issues[0].expected == "varchar(50)"
+        assert issues[0].actual == UNRECOGNIZED_TYPE
+        assert "not compared" in issues[0].detail
+        assert not is_blocking_issue(issues[0])
 
 
 def test_is_blocking_issue_excludes_renamed_only():

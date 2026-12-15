@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import sqlalchemy as sa
 from oa_configurator import (
+    UNRECOGNIZED_TYPE,
     claimed_schema_tags,
     find_table_in_other_schemas,
     normalized_type,
@@ -370,7 +371,20 @@ def reconcile_schema(
                 actual_column = actual_columns[column_name]
                 expected_type = normalized_type(expected_column.type, table_engine.dialect)
                 actual_type = normalized_type(actual_column["type"], table_engine.dialect)
-                if expected_type != actual_type:
+                if UNRECOGNIZED_TYPE in (expected_type, actual_type):
+                    table_issues.append(
+                        ReconciliationIssue(
+                            table_name=maintenance_table.table_name,
+                            category=maintenance_table.category,
+                            component="column",
+                            object_name=column_name,
+                            status=Status.WARNING,
+                            expected=expected_type,
+                            actual=actual_type,
+                            detail="Database type is not recognized by SQLAlchemy, so it was not compared.",
+                        )
+                    )
+                elif expected_type != actual_type:
                     table_issues.append(
                         ReconciliationIssue(
                             table_name=maintenance_table.table_name,
