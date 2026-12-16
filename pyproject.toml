@@ -34,6 +34,7 @@ dependencies = [
   "pandas>=2.0",
   "pyyaml>=6.0",
   "oa-configurator>=2.1.0,<3",
+  "alembic>=1.16,<2",
   "typer>=0.19",
   "rich>=13.0",
   "orm-loader>=3.0.0,<4",

@@ -78,7 +78,7 @@ app = typer.Typer(rich_markup_mode="rich")
 
 
 @app.command("info")
-@omop_command("info", mode_label="inspect")
+@omop_command("info", mode_label="inspect", enforce_revision=False)
 def info_command(
     conn: MaintenanceContext,
     vocabulary_included: Annotated[
@@ -99,7 +99,7 @@ def info_command(
 
 
 @app.command("doctor")
-@omop_command("doctor", mode_label="inspect")
+@omop_command("doctor", mode_label="inspect", enforce_revision=False)
 def doctor_command(
     conn: MaintenanceContext,
     vocabulary_included: Annotated[
@@ -129,7 +129,7 @@ def doctor_command(
 
 
 @app.command("reconcile-schema")
-@omop_command("reconcile-schema", mode_label="inspect")
+@omop_command("reconcile-schema", mode_label="inspect", enforce_revision=False)
 def reconcile_schema_command(
     conn: MaintenanceContext,
     vocabulary_included: Annotated[

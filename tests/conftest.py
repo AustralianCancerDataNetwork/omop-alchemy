@@ -10,14 +10,14 @@ import pytest
 import sqlalchemy as sa
 import sqlalchemy.orm as so
 import typer.rich_utils as _typer_rich_utils
-from oa_configurator import ResolvedCDMDatabase, ResolvedDatabase
+from oa_configurator import ResolvedCDMDatabase, ResolvedDatabase, create_db
 from oa_configurator.testing import (
     IsolatedTestDatabase,
     isolated_test_database,
     resolve_with_role_schemas,
     scoped_test_schema,
 )
-from orm_loader.helpers import Base, bootstrap
+from orm_loader.helpers import Base
 from sqlalchemy.orm import Session, sessionmaker
 
 from omop_alchemy.cdm.model.clinical import Condition_Occurrence, Observation_Period, Person
@@ -37,6 +37,7 @@ from omop_alchemy.maintenance.cli_tables import _truncate_tables
 from omop_alchemy.maintenance.cli_vocab import VocabularyModel, _load_vocab_model_csv
 from omop_alchemy.maintenance.context import MaintenanceContext
 from omop_alchemy.maintenance.tables import select_maintenance_tables
+from omop_alchemy.migrate import create_cdm_database
 
 # typer forces colorized rich error/output rendering when GITHUB_ACTIONS (or
 # FORCE_COLOR / PY_COLORS) is set -- see typer.rich_utils.FORCE_TERMINAL. Under
@@ -542,7 +543,7 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Iterator[sa.Engine]:
     ) as db:
         engine = db.connection.engine
         assert db.resolved is not None
-        bootstrap(db.resolved, create=True)
+        create_db(db.resolved, Base.metadata)
         _load_fixture_vocabulary(engine, tmp_path_factory.mktemp("omop-alchemy-fixtures"))
 
         with so.Session(engine, expire_on_commit=False) as seed_session:
@@ -640,8 +641,8 @@ def pg_session(pg_engine, pg_unscoped_resolved, cleanup_after_test):
     _clear_managed_tables()
     cleanup_after_test(_clear_managed_tables)
 
-    # bootstrap() builds its own engine off resolved, on the same default schema as pg_engine.
-    bootstrap(pg_unscoped_resolved, create=True)
+    # create_cdm_database() builds its own engine off resolved, on the same default schema as pg_engine.
+    create_cdm_database(pg_unscoped_resolved)
 
     session = so.Session(pg_engine, expire_on_commit=False)
     try:
@@ -701,7 +702,7 @@ def sqlite_split(tmp_path) -> Iterator[SplitSQLite]:
 @pytest.fixture
 def pg_split(pg_db, tmp_path) -> Iterator[SplitCDM]:
     """Primary and vocabulary on two fresh PostgreSQL databases, every CDM
-    table created through bootstrap and the fixture vocabulary loaded.
+    table created through create_cdm_database and the fixture vocabulary loaded.
 
     Both databases are created for this test and dropped afterwards, so
     nothing committed here reaches the shared test database.
@@ -741,7 +742,7 @@ def pg_split(pg_db, tmp_path) -> Iterator[SplitCDM]:
     )
     resolved = require_cdm(Resolver(stack).resolve_database("split_cdm"))
     try:
-        bootstrap(resolved, create=True)
+        create_cdm_database(resolved)
         primary, vocab = create_cdm_engines(resolved)
         try:
             _load_fixture_vocabulary(vocab, tmp_path)
@@ -763,7 +764,7 @@ def pg_schema_session(pg_db):
     another's objects.
     """
     with scoped_test_schema(pg_db.resolved, prefix="omop_alchemy") as scoped:
-        bootstrap(scoped.resolved, create=True)
+        create_cdm_database(scoped.resolved)
         session = so.Session(scoped.engine, expire_on_commit=False)
         try:
             yield session

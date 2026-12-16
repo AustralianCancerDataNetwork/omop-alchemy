@@ -7,7 +7,8 @@ from datetime import date
 import pytest
 import sqlalchemy as sa
 import sqlalchemy.orm as so
-from orm_loader.helpers import bootstrap
+from oa_configurator import create_db
+from orm_loader.helpers import Base
 
 from omop_alchemy.cdm.base import ModifierFieldConcepts
 from omop_alchemy.cdm.model import (
@@ -107,7 +108,7 @@ def test_oncology_episode_does_not_expose_generic_drug_episode_interface():
 def oncology_session(fresh_engine, fresh_resolved) -> Iterator[so.Session]:
     """Committed oncology graph so vocabulary-cache sessions see its closure."""
     engine = fresh_engine
-    bootstrap(fresh_resolved, create=True)
+    create_db(fresh_resolved, Base.metadata)
 
     rt_concept_id = 9_100_001
     surgery_concept_id = 9_100_002
