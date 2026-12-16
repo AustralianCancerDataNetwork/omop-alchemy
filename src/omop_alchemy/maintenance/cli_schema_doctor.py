@@ -88,7 +88,7 @@ def _build_recommendations(
         recommendations.append(
             DoctorRecommendation(
                 status=Status.WARNING,
-                summary="A database does not record the schema revision this version expects.",
+                summary="A schema does not record the schema revision this version expects.",
                 action="Run `omop-alchemy migrate status`, then `omop-alchemy migrate upgrade`.",
             )
         )
@@ -267,7 +267,7 @@ def collect_doctor_report(
                 detail=(
                     stale[0].detail
                     if stale
-                    else "Every database is at the revision this version expects."
+                    else "Every schema is at the revision this version expects."
                 ),
             )
         )

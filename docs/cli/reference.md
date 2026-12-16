@@ -65,13 +65,13 @@ See [Schema Revisions](../advanced/migrations.md) for how revisions and the conn
 
 ### `migrate status`
 
-Show the recorded and expected schema revision of each database. Exits 1 when one needs an upgrade.
+Show the recorded and expected schema revision of each schema. Exits 1 when one needs an upgrade.
 
 ---
 
 ### `migrate upgrade`
 
-Apply the pending schema revisions to each database. A database with no tables is recorded at the target instead.
+Apply the pending schema revisions to each schema. A schema with no tables is recorded at the target instead.
 
 | Flag | Type / Choices | Default | Description |
 |---|---|---|---|
@@ -82,7 +82,7 @@ Apply the pending schema revisions to each database. A database with no tables i
 
 ### `migrate stamp`
 
-Record a revision on every database without changing its schema, for a database migrated by hand.
+Record a revision in every schema without changing it, for a database migrated by hand.
 
 | Flag | Type / Choices | Default | Description |
 |---|---|---|---|

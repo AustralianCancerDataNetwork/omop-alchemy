@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     )
     from .cli_fulltext import FullTextResult
     from .cli_indexes import IndexManagementResult
-    from .cli_migrate import DatabaseRevision, RevisionStep
+    from .cli_migrate import RevisionStep, SchemaRevision
     from .cli_schema import (
         CommandSupport,
         DoctorCheck,
@@ -442,17 +442,21 @@ def render_info_summary(info: MaintenanceInfo) -> Panel:
     return Panel.fit(grid, title="[bold]Summary[/bold]", border_style="blue")
 
 
-def render_revision_status(found: Iterable[DatabaseRevision]) -> RenderableType:
+def _schema_label(schema: str | None, roles: tuple[str, ...]) -> str:
+    return f"{schema or 'default'} ({', '.join(roles)})"
+
+
+def render_revision_status(found: Iterable[SchemaRevision]) -> RenderableType:
     table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("Status")
-    table.add_column("Database", style="bold")
+    table.add_column("Schema", style="bold")
     table.add_column("Recorded")
     table.add_column("Expected")
     table.add_column("Detail")
     for item in found:
         table.add_row(
             _status_text(item.status),
-            ", ".join(item.roles),
+            _schema_label(item.schema, item.roles),
             item.current or "none",
             item.expected,
             item.detail,
@@ -460,32 +464,20 @@ def render_revision_status(found: Iterable[DatabaseRevision]) -> RenderableType:
     return table
 
 
-def render_revision_summary(found: Iterable[DatabaseRevision]) -> Panel:
+def render_revision_summary(found: Iterable[SchemaRevision]) -> Panel:
     items = list(found)
     behind = sum(item.status == "mismatch" for item in items)
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style="bold cyan")
     grid.add_column()
-    grid.add_row("Databases", str(len(items)))
+    grid.add_row("Schemas", str(len(items)))
     grid.add_row(
         "Summary",
-        f"{behind} database(s) need `omop-alchemy migrate upgrade`."
+        f"{behind} schema(s) need `omop-alchemy migrate upgrade`."
         if behind
-        else "Every database is at the expected revision.",
+        else "Every schema is at the expected revision.",
     )
     return Panel.fit(grid, title="[bold]Summary[/bold]", border_style="red" if behind else "green")
-
-
-def render_orphaned_version_tables(names: Iterable[str]) -> Panel:
-    listed = "\n".join(f"  {name}" for name in names)
-    return Panel.fit(
-        "No configured database entry records its revision in:\n"
-        f"{listed}\n"
-        "If an entry was renamed, run `omop-alchemy migrate stamp <revision>` under the new "
-        "name, or rename the table by hand.",
-        title="[bold]Orphaned version tables[/bold]",
-        border_style="yellow",
-    )
 
 
 def render_revision_steps(steps: Iterable[RevisionStep]) -> RenderableType:
@@ -494,12 +486,15 @@ def render_revision_steps(steps: Iterable[RevisionStep]) -> RenderableType:
         return Panel.fit("Nothing to upgrade.", title="No Action", border_style="yellow")
     table = Table(box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("Status")
-    table.add_column("Database", style="bold")
+    table.add_column("Schema", style="bold")
     table.add_column("Revision")
     table.add_column("Description")
     for step in items:
         table.add_row(
-            _status_text(step.status), ", ".join(step.roles), step.revision, step.description
+            _status_text(step.status),
+            _schema_label(step.schema, step.roles),
+            step.revision,
+            step.description,
         )
     return table
 

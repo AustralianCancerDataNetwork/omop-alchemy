@@ -45,9 +45,10 @@ def pg_engine(pg_unscoped_resolved):
     Overrides conftest's bare-engine pg_engine for this module: every test
     here loads vocabulary data via load_vocab_source(), which (like every
     real CLI command) expects to run on an engine built through
-    create_cdm_engines()."""
+    create_cdm_engines(). The shared test database may hold tables without
+    a recorded revision, so the revision check is skipped."""
     create_cdm_database(pg_unscoped_resolved)
-    engine, _ = create_cdm_engines(pg_unscoped_resolved)
+    engine, _ = create_cdm_engines(pg_unscoped_resolved, enforce_revision=False)
     yield engine
     engine.dispose()
 

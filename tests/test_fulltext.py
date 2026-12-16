@@ -189,7 +189,7 @@ def test_fulltext_management_requires_postgresql(fresh_engine, fresh_resolved, f
 
 @pytest.mark.postgresql
 @pytest.mark.db_dialect
-def test_fulltext_install_cli_passes_options(monkeypatch, pg_db):
+def test_fulltext_install_cli_passes_options(monkeypatch, pg_db, cleanup_after_test):
     """CLI forwards install options to the fulltext handler implementation.
 
     Needs a genuinely reachable connection: create_cdm_engine() registers/
@@ -227,11 +227,18 @@ def test_fulltext_install_cli_passes_options(monkeypatch, pg_db):
     assert isinstance(resolved, ResolvedCDMDatabase)
     engines = create_cdm_engines(resolved, register_claims=False, enforce_revision=False)
     try:
-        # The shared test database already holds tables, so only the entry's own record is missing.
-        stamp(SPEC, engines[0], HEAD)
+        # The shared test database already holds tables, so only the revision is missing.
+        for spec_at_schema in SPEC.at_each_schema(engines[0]):
+            stamp(spec_at_schema, engines[0], HEAD)
     finally:
         for engine in dict.fromkeys(engines):
             engine.dispose()
+
+    def drop_version_table() -> None:
+        with pg_db.connection.engine.begin() as connection:
+            connection.execute(sa.text(f"DROP TABLE IF EXISTS public.{SPEC.version_table}"))
+
+    cleanup_after_test(drop_version_table)
 
     def fake_install_fulltext_columns(
         engine: object,

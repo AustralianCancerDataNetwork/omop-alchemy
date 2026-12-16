@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import typer
-from oa_configurator import load_stack_config
 from oa_configurator.migrations import (
     HEAD,
     MigrationError,
@@ -18,18 +17,11 @@ from oa_configurator.migrations import (
     upgrade_or_stamp,
 )
 
-from ..migrate import (
-    SPEC,
-    UPGRADE_HINT,
-    database_is_new,
-    migration_extras,
-    orphaned_version_tables,
-)
+from ..migrate import SPEC, UPGRADE_HINT, database_is_new
 from ._cli_utils import Status, dry_status, omop_command
 from .context import MaintenanceContext
 from .ui import (
     console,
-    render_orphaned_version_tables,
     render_revision_status,
     render_revision_steps,
     render_revision_steps_summary,
@@ -44,13 +36,15 @@ app = typer.Typer(
 
 
 @dataclass(frozen=True)
-class DatabaseRevision:
-    """The schema revision one database of a CDM deployment records.
+class SchemaRevision:
+    """The schema revision one schema of a CDM deployment records.
 
     Attributes
     ----------
+    schema : str or None
+        Physical schema, ``None`` for the connection's default schema.
     roles : tuple[str, ...]
-        CDM roles whose tables the database hosts.
+        CDM roles whose tables the schema hosts.
     current : str or None
         Recorded revision, ``None`` when it records none.
     expected : str
@@ -60,6 +54,7 @@ class DatabaseRevision:
     detail : str
     """
 
+    schema: str | None
     roles: tuple[str, ...]
     current: str | None
     expected: str
@@ -69,80 +64,74 @@ class DatabaseRevision:
 
 @dataclass(frozen=True)
 class RevisionStep:
-    """One revision applied, or planned, on one database.
+    """One revision applied, or planned, in one schema.
 
     Attributes
     ----------
+    schema : str or None
+        Physical schema, ``None`` for the connection's default schema.
     roles : tuple[str, ...]
-        CDM roles whose tables the database hosts.
+        CDM roles whose tables the schema hosts.
     revision : str
     description : str
     status : Status
     """
 
+    schema: str | None
     roles: tuple[str, ...]
     revision: str
     description: str
     status: Status
 
 
-def collect_revision_status(context: MaintenanceContext) -> tuple[DatabaseRevision, ...]:
-    """The recorded and expected revision of each engine of *context*."""
+def collect_revision_status(context: MaintenanceContext) -> tuple[SchemaRevision, ...]:
+    """The recorded and expected revision of each schema the engines of ``context`` host."""
     states = {
         RevisionState.MATCHED: Status.MATCHED,
         RevisionState.NEW: Status.READY,
     }
     found = []
     for engine in context.engines:
-        status = revision_status(SPEC, engine, is_new=database_is_new, hint=UPGRADE_HINT)
-        found.append(
-            DatabaseRevision(
-                context.hosted_roles(engine),
-                status.current,
-                status.expected,
-                states.get(status.state, Status.MISMATCH),
-                status.message,
+        for spec_at_schema in SPEC.at_each_schema(engine):
+            status = revision_status(
+                spec_at_schema, engine, is_new=database_is_new, hint=UPGRADE_HINT
             )
-        )
+            found.append(
+                SchemaRevision(
+                    spec_at_schema.schema,
+                    tuple(sorted(spec_at_schema.tags)),
+                    status.current,
+                    status.expected,
+                    states.get(status.state, Status.MISMATCH),
+                    status.message,
+                )
+            )
     return tuple(found)
-
-
-def collect_orphaned_version_tables(context: MaintenanceContext) -> tuple[str, ...]:
-    """Version tables on the databases of *context* that no configured CDM entry accounts for."""
-    stack = load_stack_config()
-    return tuple(
-        sorted(
-            {name for engine in context.engines for name in orphaned_version_tables(stack, engine)}
-        )
-    )
 
 
 def _migrate_databases(
     context: MaintenanceContext, *, target: str, dry_run: bool
 ) -> tuple[RevisionStep, ...]:
-    """Bring each engine's tables to *target*, or list what would run.
+    """Bring each schema's tables to ``target``, or list what would run.
 
-    A database with no recorded revision and no tables is stamped at *target* rather than replayed.
+    A schema with no recorded revision and no tables is stamped at ``target`` rather than replayed.
     """
     steps = []
     for engine in context.engines:
-        roles = context.hosted_roles(engine)
-        result = upgrade_or_stamp(
-            SPEC,
-            engine,
-            target,
-            is_new=database_is_new,
-            extras=migration_extras(roles),
-            dry_run=dry_run,
-        )
-        if result.stamped is not None:
-            steps.append(
-                RevisionStep(roles, result.stamped, "Recorded, new database", dry_status(dry_run))
+        results = upgrade_or_stamp(SPEC, engine, target, is_new=database_is_new, dry_run=dry_run)
+        for spec_at_schema in SPEC.at_each_schema(engine):
+            result = results[spec_at_schema.schema]
+            where = (spec_at_schema.schema, tuple(sorted(spec_at_schema.tags)))
+            if result.stamped is not None:
+                steps.append(
+                    RevisionStep(
+                        *where, result.stamped, "Recorded, new schema", dry_status(dry_run)
+                    )
+                )
+            steps.extend(
+                RevisionStep(*where, revision.revision, revision.description, dry_status(dry_run))
+                for revision in result.revisions
             )
-        steps.extend(
-            RevisionStep(roles, revision.revision, revision.description, dry_status(dry_run))
-            for revision in result.revisions
-        )
     return tuple(steps)
 
 
@@ -156,13 +145,10 @@ def history_command() -> None:
 @app.command("status")
 @omop_command("migrate status", writes=False, enforce_revision=False)
 def status_command(context: MaintenanceContext) -> None:
-    """Show the schema revision of each database. Exits 1 when one needs an upgrade."""
+    """Show the schema revision of each schema. Exits 1 when one needs an upgrade."""
     found = collect_revision_status(context)
     console.print(render_revision_status(found))
     console.print(render_revision_summary(found))
-    orphans = collect_orphaned_version_tables(context)
-    if orphans:
-        console.print(render_orphaned_version_tables(orphans))
     if any(item.status == Status.MISMATCH for item in found):
         raise typer.Exit(1)
 
@@ -174,7 +160,7 @@ def upgrade_command(
     to: Annotated[str, typer.Option("--to", help="Revision to stop at.")] = HEAD,
     dry_run: bool = False,
 ) -> None:
-    """Apply the pending schema revisions to each database."""
+    """Apply the pending schema revisions to each schema."""
     steps = _migrate_databases(context, target=to, dry_run=dry_run)
     console.print(render_revision_steps(steps))
     console.print(render_revision_steps_summary(steps, dry_run=dry_run))
@@ -192,12 +178,13 @@ def stamp_command(
     """Record a revision without changing the schema, for a database migrated by hand."""
     if not confirm:
         typer.confirm(
-            f"Record revision {revision} on every database without changing its schema? "
-            "The databases are trusted to already have it.",
+            f"Record revision {revision} in every schema without changing it? "
+            "The schemas are trusted to already have it.",
             abort=True,
         )
     for engine in context.engines:
-        stamp(SPEC, engine, revision)
+        for spec_at_schema in SPEC.at_each_schema(engine):
+            stamp(spec_at_schema, engine, revision)
     console.print(render_revision_status(collect_revision_status(context)))
 
 

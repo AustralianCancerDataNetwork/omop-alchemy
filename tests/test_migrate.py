@@ -1,4 +1,4 @@
-"""Schema revisions: version scope per database, the engine gate, the migrate commands and revision steps."""
+"""Schema revisions: version scope per schema, the engine gate, the migrate commands and revision steps."""
 
 from __future__ import annotations
 
@@ -19,19 +19,18 @@ from oa_configurator import (
     StackConfig,
     create_db,
     physical_schema_of,
+    qualified,
 )
-from oa_configurator.domains.resources.schema import ResolvedConnection
 from oa_configurator.migrations import (
     HEAD,
     current_revision,
     head_revision,
-    upgrade,
+    upgrade_or_stamp,
     validate_chain,
-    version_table_name,
 )
 from orm_loader.helpers import Base
 
-from omop_alchemy.config import MAINTENANCE_SCHEMA, create_cdm_engines
+from omop_alchemy.config import create_cdm_engines
 from omop_alchemy.errors import SchemaVersionError
 from omop_alchemy.maintenance.cli import app
 from omop_alchemy.maintenance.cli_migrate import collect_revision_status
@@ -39,13 +38,9 @@ from omop_alchemy.maintenance.cli_schema_doctor import collect_doctor_report
 from omop_alchemy.maintenance.context import MaintenanceContext
 from omop_alchemy.migrate import (
     SPEC,
-    VERSION_TABLE_PREFIX,
-    _entry_version_tables,
     check_schema_revision,
     create_cdm_database,
     database_is_new,
-    migration_extras,
-    orphaned_version_tables,
 )
 
 runner = typer.testing.CliRunner()
@@ -78,24 +73,26 @@ def split_resolved(directory: Path) -> ResolvedCDMDatabase:
     )
 
 
-def version_table(engine: sa.Engine) -> str:
-    """The qualified name of the table recording *engine*'s revision."""
-    schema = physical_schema_of(engine, schema_tag=MAINTENANCE_SCHEMA)
-    name = SPEC.table_name(engine)
-    return f"{schema}.{name}" if schema else name
+def revisions(engine: sa.Engine) -> set[str | None]:
+    """The revision recorded in each schema of *engine*."""
+    return {
+        current_revision(spec_at_schema, engine) for spec_at_schema in SPEC.at_each_schema(engine)
+    }
+
+
+def is_new(engine: sa.Engine) -> bool:
+    return all(
+        database_is_new(engine, spec_at_schema) for spec_at_schema in SPEC.at_each_schema(engine)
+    )
 
 
 def set_revision(engine: sa.Engine, revision: str) -> None:
     with engine.begin() as connection:
-        connection.execute(
-            sa.text(f"UPDATE {version_table(engine)} SET version_num = :revision"),
-            {"revision": revision},
-        )
-
-
-def drop_version_table(engine: sa.Engine) -> None:
-    with engine.begin() as connection:
-        connection.execute(sa.text(f"DROP TABLE {version_table(engine)}"))
+        for spec_at_schema in SPEC.at_each_schema(connection):
+            table = qualified(connection, SPEC.version_table, physical_schema=spec_at_schema.schema)
+            connection.execute(
+                sa.text(f"UPDATE {table} SET version_num = :revision"), {"revision": revision}
+            )
 
 
 @pytest.fixture
@@ -118,19 +115,19 @@ def test_revisions_form_one_sequential_chain():
 
 def test_reader_leaves_a_new_database_unversioned(fresh_resolved):
     with cdm_engines(fresh_resolved, register_claims=False) as (primary, _):
-        assert current_revision(SPEC, primary) is None
-        assert database_is_new(primary)
+        assert revisions(primary) == {None}
+        assert is_new(primary)
 
 
 def test_writer_stamps_a_new_database_at_head(fresh_resolved):
     with cdm_engines(fresh_resolved) as (primary, _):
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
+        assert revisions(primary) == {head_revision(SPEC)}
 
 
 def test_database_with_tables_is_not_new(fresh_resolved):
     create_db(fresh_resolved, Base.metadata)
     with cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _):
-        assert not database_is_new(primary)
+        assert not is_new(primary)
 
 
 def test_database_with_tables_and_no_revision_is_refused(fresh_resolved):
@@ -146,7 +143,7 @@ def test_refusal_leaves_the_database_unversioned(fresh_resolved):
     with pytest.raises(SchemaVersionError):
         create_cdm_engines(fresh_resolved, register_claims=False)
     with cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _):
-        assert current_revision(SPEC, primary) is None
+        assert revisions(primary) == {None}
 
 
 def test_database_recorded_by_a_newer_version_is_refused(fresh_resolved):
@@ -159,7 +156,7 @@ def test_database_recorded_by_a_newer_version_is_refused(fresh_resolved):
 def test_gate_can_be_skipped(fresh_resolved):
     create_db(fresh_resolved, Base.metadata)
     with cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _):
-        assert current_revision(SPEC, primary) is None
+        assert revisions(primary) == {None}
 
 
 def test_check_schema_revision_accepts_a_database_at_head(fresh_resolved):
@@ -171,103 +168,11 @@ def test_each_database_of_a_split_deployment_is_versioned_on_its_own(tmp_path):
     resolved = split_resolved(tmp_path)
     with cdm_engines(resolved) as (primary, vocab):
         assert primary is not vocab
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
-        assert current_revision(SPEC, vocab) == head_revision(SPEC)
+        assert revisions(primary) == {head_revision(SPEC)}
+        assert revisions(vocab) == {head_revision(SPEC)}
         set_revision(vocab, "9999")
     with pytest.raises(SchemaVersionError):
         create_cdm_engines(resolved)
-
-
-def test_hosted_roles_follow_the_database(tmp_path, fresh_resolved, fresh_engine):
-    colocated = MaintenanceContext(
-        resolved=fresh_resolved, engine=fresh_engine, vocab_engine=fresh_engine
-    )
-    assert colocated.hosted_roles(fresh_engine) == tuple(role.value for role in Role)
-
-    resolved = split_resolved(tmp_path)
-    with cdm_engines(resolved) as (primary, vocab):
-        split = MaintenanceContext(resolved=resolved, engine=primary, vocab_engine=vocab)
-        assert split.hosted_roles(primary) == (Role.PRIMARY.value, Role.RESULTS.value)
-        assert split.hosted_roles(vocab) == (Role.VOCAB.value,)
-
-
-def test_each_database_entry_records_its_revision_in_a_table_of_its_own(fresh_resolved):
-    with cdm_engines(fresh_resolved) as (primary, _):
-        assert SPEC.table_name(primary) == version_table_name(
-            VERSION_TABLE_PREFIX, fresh_resolved.name
-        )
-
-
-def test_a_bind_not_built_for_an_entry_cannot_be_versioned():
-    engine = sa.create_engine("sqlite://")
-    with pytest.raises(ValueError, match="create_cdm_engines"):
-        SPEC.table_name(engine)
-
-
-def postgres_stack_for_users(primary_user: str, vocab_user: str) -> StackConfig:
-    """One Postgres database addressed by two connection entries under different users."""
-
-    def entry(user: str) -> ConnectionConfig:
-        return ConnectionConfig(
-            dialect="postgresql+psycopg",
-            host="db.example",
-            port=5432,
-            database_name="cdm",
-            user=user,
-        )
-
-    return StackConfig.for_session(
-        connections={"primary": entry(primary_user), "vocab": entry(vocab_user)},
-        databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
-    )
-
-
-@pytest.fixture
-def one_file_two_engines(tmp_path, monkeypatch):
-    """A CDM entry whose primary and vocab engines address one SQLite file, as two logins would one database."""
-    monkeypatch.setattr(ResolvedConnection, "uses_same_engine_as", lambda self, other: False)
-    path = str(tmp_path / "shared.db")
-    stack = StackConfig.for_session(
-        connections={
-            name: ConnectionConfig(dialect="sqlite", database_name=path, test_only=True)
-            for name in ("primary", "vocab")
-        },
-        databases={"cdm": CDMDatabaseConfig(connection="primary", vocab_connection="vocab")},
-    )
-    return stack, resolve_cdm(stack, "cdm")
-
-
-def test_two_engines_on_one_database_each_record_their_own_revision(one_file_two_engines):
-    _, resolved = one_file_two_engines
-    with cdm_engines(resolved) as (primary, vocab):
-        assert primary is not vocab
-        assert SPEC.table_name(vocab) == version_table_name(
-            VERSION_TABLE_PREFIX, resolved.name, Role.VOCAB
-        )
-        assert SPEC.table_name(primary) != SPEC.table_name(vocab)
-        assert current_revision(SPEC, primary) == current_revision(SPEC, vocab) == "0001"
-        set_revision(vocab, "9999")
-    with pytest.raises(SchemaVersionError):
-        create_cdm_engines(resolved)
-
-
-def test_two_engines_on_one_database_serve_their_own_roles(one_file_two_engines):
-    _, resolved = one_file_two_engines
-    with cdm_engines(resolved) as (primary, vocab):
-        context = MaintenanceContext(resolved=resolved, engine=primary, vocab_engine=vocab)
-        assert context.engines == (primary, vocab)
-        assert context.hosted_roles(primary) == (Role.PRIMARY.value, Role.RESULTS.value)
-        assert context.hosted_roles(vocab) == (Role.VOCAB.value,)
-
-
-def test_both_version_tables_of_two_logins_on_one_database_are_accounted_for():
-    stack = postgres_stack_for_users("reader", "writer")
-    entry = CDMDatabaseConfig(connection="primary", vocab_connection="vocab")
-    here = stack.connections["primary"].physical_key()
-    assert _entry_version_tables(stack, "cdm", entry, here) == {
-        version_table_name(VERSION_TABLE_PREFIX, "cdm"),
-        version_table_name(VERSION_TABLE_PREFIX, "cdm", Role.VOCAB),
-    }
 
 
 def duckdb_stack(path: Path, *names: str) -> StackConfig:
@@ -291,62 +196,15 @@ def test_entries_on_one_database_are_versioned_and_gated_independently(tmp_path)
     resolved_a, resolved_b = resolve_cdm(stack, "cdm_a"), resolve_cdm(stack, "cdm_b")
 
     with cdm_engines(resolved_a) as (engine_a, _), cdm_engines(resolved_b) as (engine_b, _):
-        assert SPEC.table_name(engine_a) != SPEC.table_name(engine_b)
         inspector = sa.inspect(engine_a)
-        maintenance = physical_schema_of(engine_a, schema_tag=MAINTENANCE_SCHEMA)
-        assert {
-            SPEC.table_name(engine_a),
-            SPEC.table_name(engine_b),
-        } <= set(inspector.get_table_names(schema=maintenance))
+        for schema in ("cdm_a", "cdm_b"):
+            assert inspector.has_table(SPEC.version_table, schema=schema)
         set_revision(engine_b, "9999")
 
     with cdm_engines(resolved_a):
         pass
     with pytest.raises(SchemaVersionError):
         create_cdm_engines(resolved_b)
-
-
-def test_a_renamed_entry_leaves_an_orphaned_version_table(tmp_path):
-    path = tmp_path / "renamed.db"
-    stack = StackConfig.for_session(
-        connections={"file": ConnectionConfig(dialect="sqlite", database_name=str(path))},
-        databases={"before": CDMDatabaseConfig(connection="file")},
-    )
-    with cdm_engines(resolve_cdm(stack, "before")) as (primary, _):
-        assert orphaned_version_tables(stack, primary) == ()
-
-        renamed = StackConfig.for_session(
-            connections=stack.connections, databases={"after": CDMDatabaseConfig(connection="file")}
-        )
-        assert orphaned_version_tables(renamed, primary) == (
-            version_table_name(VERSION_TABLE_PREFIX, "before"),
-        )
-
-
-def test_status_lists_orphaned_version_tables(tmp_path, monkeypatch):
-    before = StackConfig.for_session(
-        connections={
-            "file": ConnectionConfig(dialect="sqlite", database_name=str(tmp_path / "cli.db"))
-        },
-        databases={"before": CDMDatabaseConfig(connection="file")},
-    )
-    renamed = StackConfig.for_session(
-        connections=before.connections, databases={"after": CDMDatabaseConfig(connection="file")}
-    )
-    monkeypatch.setattr(
-        "omop_alchemy.config.get_cdm_context",
-        lambda database=None: (
-            type("Config", (), {"cdm_db": "before", "athena_source_path": None})(),
-            resolve_cdm(before, "before"),
-        ),
-    )
-    monkeypatch.setattr("omop_alchemy.maintenance.cli_migrate.load_stack_config", lambda: renamed)
-    runner.invoke(app, ["migrate", "upgrade"])
-
-    result = runner.invoke(app, ["migrate", "status"])
-
-    assert "Orphaned version tables" in result.output
-    assert version_table_name(VERSION_TABLE_PREFIX, "before") in result.output
 
 
 def write_toy_revisions(directory: Path) -> None:
@@ -386,13 +244,17 @@ def test_steps_change_only_tables_the_database_hosts(tmp_path):
     resolved = split_resolved(tmp_path)
     with cdm_engines(resolved, enforce_revision=False) as (primary, vocab):
         context = MaintenanceContext(resolved=resolved, engine=primary, vocab_engine=vocab)
-        for engine in (primary, vocab):
-            upgrade(spec, engine, extras=migration_extras(context.hosted_roles(engine)))
+        for engine in context.engines:
+            upgrade_or_stamp(spec, engine)
         assert table_columns(primary, "toy_primary") == {"id", "extra"}
         assert table_columns(primary, "toy_vocab") == set()
         assert table_columns(vocab, "toy_vocab") == {"id", "extra"}
         assert table_columns(vocab, "toy_primary") == set()
-        assert current_revision(spec, primary) == current_revision(spec, vocab) == "0002"
+        assert (
+            {current_revision(s, primary) for s in spec.at_each_schema(primary)}
+            == {current_revision(s, vocab) for s in spec.at_each_schema(vocab)}
+            == {"0002"}
+        )
 
 
 def test_steps_skip_a_change_the_database_already_has(tmp_path, fresh_resolved):
@@ -403,19 +265,9 @@ def test_steps_skip_a_change_the_database_already_has(tmp_path, fresh_resolved):
             connection.execute(
                 sa.text("CREATE TABLE toy_primary (id INTEGER PRIMARY KEY, extra INTEGER)")
             )
-        upgrade(spec, primary, extras=migration_extras(role.value for role in Role))
+        upgrade_or_stamp(spec, primary)
         assert table_columns(primary, "toy_primary") == {"id", "extra"}
         assert table_columns(primary, "toy_vocab") == {"id", "extra"}
-
-
-def test_revision_without_hosted_tags_extra_fails_clearly(tmp_path, fresh_resolved):
-    write_toy_revisions(tmp_path / "versions")
-    spec = replace(SPEC, versions=tmp_path / "versions")
-    with (
-        cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _),
-        pytest.raises(Exception, match="hosted_tags"),
-    ):
-        upgrade(spec, primary)
 
 
 def test_status_reports_a_new_database_as_ready(cli_database):
@@ -443,15 +295,15 @@ def test_upgrade_records_the_baseline_on_an_unversioned_database(cli_database):
     assert "APPLIED" in applied.output
     assert runner.invoke(app, ["migrate", "status"]).exit_code == 0
     with cdm_engines(cli_database) as (primary, _):
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
+        assert revisions(primary) == {head_revision(SPEC)}
 
 
 def test_upgrade_stamps_a_new_database_instead_of_replaying(cli_database):
     result = runner.invoke(app, ["migrate", "upgrade"])
     assert result.exit_code == 0, result.output
-    assert "new database" in result.output
+    assert "new schema" in result.output
     with cdm_engines(cli_database, register_claims=False) as (primary, _):
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
+        assert revisions(primary) == {head_revision(SPEC)}
 
 
 def test_stamp_records_a_revision_without_running_it(cli_database):
@@ -459,7 +311,7 @@ def test_stamp_records_a_revision_without_running_it(cli_database):
     result = runner.invoke(app, ["migrate", "stamp", HEAD, "--yes"])
     assert result.exit_code == 0, result.output
     with cdm_engines(cli_database) as (primary, _):
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
+        assert revisions(primary) == {head_revision(SPEC)}
 
 
 def test_history_lists_the_baseline():
@@ -487,7 +339,7 @@ def test_revision_status_names_each_database(fresh_resolved, fresh_engine):
     )
     found = collect_revision_status(context)
     assert len(found) == 1
-    assert found[0].roles == tuple(role.value for role in Role)
+    assert found[0].roles == tuple(sorted(Role))
 
 
 @pytest.mark.duckdb
@@ -496,10 +348,10 @@ def test_schema_tags_resolve_to_physical_schemas(tmp_path, fresh_duckdb_resolved
     write_toy_revisions(tmp_path / "versions")
     spec = replace(SPEC, versions=tmp_path / "versions")
     with cdm_engines(fresh_duckdb_resolved, enforce_revision=False) as (primary, _):
-        upgrade(spec, primary, extras=migration_extras(role.value for role in Role))
-        maintenance = physical_schema_of(primary, schema_tag=MAINTENANCE_SCHEMA)
-        assert sa.inspect(primary).has_table(SPEC.table_name(primary), schema=maintenance)
+        upgrade_or_stamp(spec, primary)
         inspector = sa.inspect(primary)
+        for spec_at_schema in spec.at_each_schema(primary):
+            assert inspector.has_table(spec.version_table, schema=spec_at_schema.schema)
         for tag in (Role.PRIMARY, Role.VOCAB):
             schema = physical_schema_of(primary, schema_tag=tag)
             assert {
@@ -536,8 +388,8 @@ def test_doctor_passes_a_database_at_head(fresh_resolved):
 def test_created_database_is_recorded_at_head(fresh_resolved):
     create_cdm_database(fresh_resolved)
     with cdm_engines(fresh_resolved, register_claims=False) as (primary, _):
-        assert not database_is_new(primary)
-        assert current_revision(SPEC, primary) == head_revision(SPEC)
+        assert not is_new(primary)
+        assert revisions(primary) == {head_revision(SPEC)}
 
 
 def test_created_database_is_opened_by_a_writer_without_upgrading(fresh_resolved):
@@ -551,6 +403,6 @@ def test_created_split_database_is_recorded_on_both_databases(tmp_path):
     create_cdm_database(resolved)
     with cdm_engines(resolved) as (primary, vocab):
         assert primary is not vocab
-        assert current_revision(SPEC, primary) == current_revision(SPEC, vocab) == "0001"
+        assert revisions(primary) == revisions(vocab) == {"0001"}
         assert "person" in sa.inspect(primary).get_table_names()
         assert "concept" in sa.inspect(vocab).get_table_names()
