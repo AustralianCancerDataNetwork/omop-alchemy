@@ -4,7 +4,7 @@ Each schema that hosts a CDM role records its revision in a version table of
 its own. A colocated deployment usually has one such schema. A split one has
 the vocabulary in another schema, on another database or on the same one, and
 each schema is versioned on its own. Revisions are ``versions/NNNN_slug.py``
-and use :mod:`omop_alchemy.migrate.steps`.
+and use the helpers of :mod:`oa_configurator.migrations`.
 """
 
 from __future__ import annotations
@@ -16,9 +16,13 @@ from oa_configurator import (
     ResolvedDatabase,
     Role,
     create_db,
-    open_connection,
 )
-from oa_configurator.migrations import MigrationSpec, SpecAtSchema, ensure_revision
+from oa_configurator.migrations import (
+    MigrationSpec,
+    SpecAtSchema,
+    ensure_revision,
+    holds_no_tables_of,
+)
 from orm_loader.helpers import Base
 
 from ..config import maintenance_schema_claims
@@ -56,13 +60,7 @@ def database_is_new(bind: Bindable, spec_at_schema: SpecAtSchema) -> bool:
     """
     import omop_alchemy.cdm.model  # noqa: F401
 
-    from ..maintenance.tables import all_table_names
-
-    names = {
-        table.name for table in Base.metadata.tables.values() if table.schema in spec_at_schema.tags
-    }
-    with open_connection(bind) as connection:
-        return not names & all_table_names(connection, schema=spec_at_schema.schema)
+    return holds_no_tables_of(bind, spec_at_schema, metadata=Base.metadata)
 
 
 def check_schema_revision(bind: Bindable, *, writable: bool) -> None:

@@ -215,7 +215,7 @@ def write_toy_revisions(directory: Path) -> None:
         "down_revision = None\n"
         "def upgrade():\n"
         "    import sqlalchemy as sa\n"
-        "    from omop_alchemy.migrate.steps import create_table_if_missing\n"
+        "    from oa_configurator.migrations import create_table_if_missing\n"
         "    for tag in ('primary', 'vocab'):\n"
         "        create_table_if_missing(f'toy_{tag}', sa.Column('id', sa.Integer, primary_key=True), schema_tag=tag)\n"
     )
@@ -225,7 +225,7 @@ def write_toy_revisions(directory: Path) -> None:
         "down_revision = '0001'\n"
         "def upgrade():\n"
         "    import sqlalchemy as sa\n"
-        "    from omop_alchemy.migrate.steps import add_column_if_missing\n"
+        "    from oa_configurator.migrations import add_column_if_missing\n"
         "    for tag in ('primary', 'vocab'):\n"
         "        add_column_if_missing(f'toy_{tag}', sa.Column('extra', sa.Integer), schema_tag=tag)\n"
     )

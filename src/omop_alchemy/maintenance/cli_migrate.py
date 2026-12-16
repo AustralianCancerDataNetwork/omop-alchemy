@@ -182,9 +182,13 @@ def stamp_command(
             "The schemas are trusted to already have it.",
             abort=True,
         )
-    for engine in context.engines:
-        for spec_at_schema in SPEC.at_each_schema(engine):
-            stamp(spec_at_schema, engine, revision)
+    try:
+        for engine in context.engines:
+            for spec_at_schema in SPEC.at_each_schema(engine):
+                stamp(spec_at_schema, engine, revision)
+    except MigrationError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
     console.print(render_revision_status(collect_revision_status(context)))
 
 

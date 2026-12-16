@@ -41,14 +41,14 @@ The baseline revision `0001` is the CDM v5.4 layout every earlier release create
 
 ## Writing a revision
 
-A revision is `versions/NNNN_slug.py` with sequential four digit ids. It defines `upgrade()` only: a revision cannot be reversed, so restore a backup instead. Use the helpers in `omop_alchemy.migrate.steps`.
+A revision is `versions/NNNN_slug.py` with sequential four digit ids. It defines `upgrade()` only: a revision cannot be reversed, so restore a backup instead. Use the helpers in `oa_configurator.migrations`.
 
 ```python
 """Add the value_as_source_concept_id column to measurement."""
 
 import sqlalchemy as sa
 
-from omop_alchemy.migrate.steps import add_column_if_missing
+from oa_configurator.migrations import add_column_if_missing
 
 revision = "0002"
 down_revision = "0001"
@@ -64,7 +64,7 @@ def upgrade() -> None:
 
 - Pass a schema tag, never a physical schema. The helpers resolve it, because Alembic builds `ALTER TABLE` from the name it is given and the engine's schema map does not rewrite it.
 - Write each change so it is safe on a database that already has it. A database created at a later layout replays every revision, and the helpers skip an existing table or column.
-- A step skips a tag the schema it runs in does not host, so one revision serves every schema of a split deployment.
+- A helper skips a tag the schema it runs in does not host, so one revision serves every schema of a split deployment.
 - Write the schema out in the revision instead of reading the current ORM, so the revision keeps meaning what it meant when written.
 
 `omop-alchemy migrate new "message"` writes the next file into the installed package, for development.
