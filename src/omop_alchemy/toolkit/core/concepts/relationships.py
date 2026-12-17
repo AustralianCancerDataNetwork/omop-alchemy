@@ -11,6 +11,7 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 
 from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Relationship
+from omop_alchemy.statements import in_values
 
 
 class StandardConceptMappingColumn(StrEnum):
@@ -109,7 +110,7 @@ def standard_concept_mapping_select(
     )
 
     if spec.source_concept_ids:
-        statement = statement.where(source.concept_id.in_(spec.source_concept_ids))
+        statement = statement.where(in_values(source.concept_id, spec.source_concept_ids))
     if spec.valid_on is not None:
         # A historical mapping is valid only when both the relationship and
         # the target concept existed at the requested date.

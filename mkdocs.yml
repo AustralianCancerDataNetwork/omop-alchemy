@@ -84,6 +84,7 @@ nav:
       - Columns: api/columns.md
       - Relationships: api/relationships.md
       - Query Filtering: api/query.md
+      - Statement Helpers: api/statements.md
       - Typing: api/typing.md
 
   - Object-Relational Mappings:
