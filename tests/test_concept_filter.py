@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
 
 from omop_alchemy.cdm.model import (
     InvalidReasonFlag,
@@ -180,9 +181,204 @@ class TestConceptFilterApply:
         assert not ConceptFilter(domains=("Drug",)).is_empty()
         assert not ConceptFilter(require_standard=True).is_empty()
         assert not ConceptFilter(require_active=True).is_empty()
+        assert not ConceptFilter(excluded_concept_ids=(1,)).is_empty()
+        assert not ConceptFilter(excluded_domains=("Drug",)).is_empty()
+        assert not ConceptFilter(excluded_vocabularies=("SNOMED",)).is_empty()
         # include_classification widens require_standard rather than
         # constraining on its own, so it must not make a filter non-empty.
         assert ConceptFilter(include_classification=True).is_empty()
+
+
+def _seed_concepts(session) -> None:
+    """Add four concepts spread over two vocabularies and two domains."""
+    for concept_id, vocabulary_id, domain_id in (
+        (940001, "SNOMED", "Condition"),
+        (940002, "SNOMED", "Drug"),
+        (940003, "LOINC", "Condition"),
+        (940004, "LOINC", "Drug"),
+    ):
+        session.add(
+            Concept(
+                concept_id=concept_id,
+                concept_name=f"exclusion fixture {concept_id}",
+                domain_id=domain_id,
+                vocabulary_id=vocabulary_id,
+                concept_class_id="Clinical Finding",
+                concept_code=f"exclusion-{concept_id}",
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31),
+            )
+        )
+    session.flush()
+
+
+def _fixture_ids(session, concept_filter: ConceptFilter) -> set[int]:
+    query = concept_filter.apply(sa.select(Concept.concept_id))
+    return {i for i in session.scalars(query) if 940001 <= i <= 940004}
+
+
+EXCLUSION_CASES = [
+    (ConceptFilter(excluded_concept_ids=(940001, 940004)), {940002, 940003}),
+    (ConceptFilter(excluded_vocabularies=("LOINC",)), {940001, 940002}),
+    (ConceptFilter(excluded_domains=("Drug",)), {940001, 940003}),
+    (ConceptFilter(excluded_vocabularies=("LOINC",), excluded_domains=("Drug",)), {940001}),
+    (ConceptFilter(excluded_concept_ids=()), {940001, 940002, 940003, 940004}),
+    (ConceptFilter(vocabularies=("SNOMED",), excluded_concept_ids=(940001,)), {940002}),
+    (ConceptFilter(domains=("Drug",), excluded_vocabularies=("SNOMED",)), {940004}),
+]
+
+
+class TestConceptFilterExclusions:
+    @pytest.mark.parametrize(
+        "concept_filter, expected",
+        EXCLUSION_CASES,
+        ids=[
+            "ids",
+            "vocabulary",
+            "domain",
+            "vocabulary and domain",
+            "empty exclusion drops nothing",
+            "inclusion and exclusion on different fields",
+            "included domain with excluded vocabulary",
+        ],
+    )
+    def test_excluded_values_are_dropped(self, session, concept_filter, expected):
+        _seed_concepts(session)
+
+        assert _fixture_ids(session, concept_filter) == expected
+
+    @pytest.mark.parametrize(
+        "dialect", [postgresql.dialect(), sqlite.dialect()], ids=["pg", "sqlite"]
+    )
+    def test_exclusions_send_each_list_as_one_parameter(self, dialect):
+        def compiled(n: int):
+            query = ConceptFilter(
+                excluded_concept_ids=tuple(range(n)), excluded_domains=("Drug",)
+            ).apply(sa.select(Concept.concept_id))
+            return query.compile(dialect=dialect)
+
+        assert str(compiled(1)) == str(compiled(70_000))
+        assert len(compiled(70_000).params) == 2
+
+
+class TestConceptFilterOverlap:
+    @pytest.mark.parametrize("field", ConceptFilter._INCLUDED)
+    def test_a_value_in_a_field_and_its_exclusion_is_rejected(self, field):
+        values = {
+            "concept_ids": (1, 2),
+            "domains": ("Drug", "Condition"),
+            "vocabularies": ("A", "B"),
+        }
+        shared = values[field][:1]
+
+        with pytest.raises(ValueError, match=f"{field} and excluded_{field} overlap"):
+            _lenient_filter(**{field: values[field], f"excluded_{field}": shared})
+
+    def test_disjoint_values_and_different_fields_are_accepted(self):
+        ConceptFilter(concept_ids=(1, 2), excluded_concept_ids=(3,))
+        ConceptFilter(domains=("Drug",), excluded_vocabularies=("Drug",))
+
+    def test_an_empty_tuple_never_overlaps(self):
+        ConceptFilter(domains=(), excluded_domains=("Drug",))
+        ConceptFilter(domains=("Drug",), excluded_domains=())
+
+
+class TestConceptFilterIntersect:
+    def test_inclusion_tuples_intersect(self):
+        a = ConceptFilter(concept_ids=(1, 2, 3), vocabularies=("SNOMED", "LOINC"))
+        b = ConceptFilter(concept_ids=(2, 3, 4), vocabularies=("LOINC",))
+
+        result = a.intersect(b)
+
+        assert result.concept_ids == (2, 3)
+        assert result.vocabularies == ("LOINC",)
+
+    def test_exclusion_tuples_unite(self):
+        a = ConceptFilter(excluded_concept_ids=(1, 2), excluded_domains=("Drug",))
+        b = ConceptFilter(excluded_concept_ids=(2, 3), excluded_vocabularies=("LOINC",))
+
+        result = a.intersect(b)
+
+        assert result.excluded_concept_ids == (1, 2, 3)
+        assert result.excluded_domains == ("Drug",)
+        assert result.excluded_vocabularies == ("LOINC",)
+
+    def test_excluded_values_are_removed_from_the_inclusions(self):
+        a = ConceptFilter(vocabularies=("SNOMED", "LOINC"), concept_ids=(1, 2))
+        b = ConceptFilter(excluded_vocabularies=("LOINC",), excluded_concept_ids=(2,))
+
+        result = a.intersect(b)
+
+        assert result.vocabularies == ("SNOMED",)
+        assert result.concept_ids == (1,)
+        assert result.excluded_vocabularies == ("LOINC",)
+        assert result.excluded_concept_ids == (2,)
+
+    def test_everything_included_then_excluded_matches_nothing(self):
+        a = ConceptFilter(domains=("Drug",))
+        b = ConceptFilter(excluded_domains=("Drug",))
+
+        assert a.intersect(b).domains == ()
+        assert b.intersect(a).domains == ()
+
+    def test_a_missing_field_imposes_nothing(self):
+        f = ConceptFilter(concept_ids=(1, 2), excluded_domains=("Drug",))
+
+        assert f.intersect(ConceptFilter()) == f
+        assert ConceptFilter().intersect(f) == f
+
+    def test_disjoint_inclusions_match_nothing(self):
+        result = ConceptFilter(concept_ids=(1,)).intersect(ConceptFilter(concept_ids=(2,)))
+
+        assert result.concept_ids == ()
+
+    @pytest.mark.parametrize("flag", ["require_standard", "require_active"])
+    def test_flags_hold_if_either_filter_sets_them(self, flag):
+        flagged = _lenient_filter(**{flag: True})
+
+        assert getattr(flagged.intersect(ConceptFilter()), flag)
+        assert getattr(ConceptFilter().intersect(flagged), flag)
+        assert not getattr(ConceptFilter().intersect(ConceptFilter()), flag)
+
+    @pytest.mark.parametrize(
+        "a, b, expected",
+        [
+            ({"require_standard": True, "include_classification": True}, {}, True),
+            (
+                {"require_standard": True, "include_classification": True},
+                {"require_standard": True},
+                False,
+            ),
+            (
+                {"require_standard": True, "include_classification": True},
+                {"require_standard": True, "include_classification": True},
+                True,
+            ),
+            ({"include_classification": True}, {"include_classification": True}, False),
+        ],
+        ids=["other imposes nothing", "other is stricter", "both admit", "no standard requirement"],
+    )
+    def test_classification_is_admitted_only_if_every_standard_filter_admits_it(
+        self, a, b, expected
+    ):
+        result = _lenient_filter(**a).intersect(_lenient_filter(**b))
+
+        assert result.include_classification is expected
+
+    def test_inputs_are_not_modified_and_the_result_is_normalised(self):
+        a = ConceptFilter(concept_ids=(3, 1, 2))
+        b = ConceptFilter(concept_ids=(2, 3))
+
+        assert a.intersect(b).concept_ids == (2, 3)
+        assert a.concept_ids == (1, 2, 3)
+        assert b.concept_ids == (2, 3)
+
+    def test_intersected_filter_selects_the_overlap(self, session):
+        _seed_concepts(session)
+        a = ConceptFilter(vocabularies=("SNOMED", "LOINC"), excluded_concept_ids=(940001,))
+        b = ConceptFilter(domains=("Condition",), excluded_vocabularies=("SNOMED",))
+
+        assert _fixture_ids(session, a.intersect(b)) == {940003}
 
 
 def _lenient_filter(**fields: Any) -> ConceptFilter:
@@ -197,6 +393,9 @@ class TestConceptFilterNormalisation:
             ("vocabularies", ("SNOMED", "LOINC"), ("LOINC", "SNOMED")),
             ("domains", ("Drug", "Condition", "Drug"), ("Condition", "Drug")),
             ("concept_ids", (3, 1, 2, 3), (1, 2, 3)),
+            ("excluded_vocabularies", ("SNOMED", "LOINC", "LOINC"), ("LOINC", "SNOMED")),
+            ("excluded_domains", ("Drug", "Condition", "Drug"), ("Condition", "Drug")),
+            ("excluded_concept_ids", (3, 1, 2, 3), (1, 2, 3)),
         ],
     )
     def test_tuples_become_sorted_without_duplicates(self, field, given, expected):
@@ -229,7 +428,7 @@ class TestConceptFilterNormalisation:
 
         assert a.compile().params == b.compile().params
 
-    @pytest.mark.parametrize("field", ["concept_ids", "domains", "vocabularies"])
+    @pytest.mark.parametrize("field", [*ConceptFilter._INCLUDED, *ConceptFilter._EXCLUDED])
     @pytest.mark.parametrize(
         "given",
         ["SNOMED", b"ab", {"SNOMED": 1}, 5, range(3), (n for n in (1, 2)), ["SNOMED"], {"SNOMED"}],
@@ -244,11 +443,14 @@ class TestConceptFilterNormalisation:
         [("1", "2"), (1.5,), (1.0,), (True,), (None,), ((1,),), (1, "a")],
         ids=["str", "float", "whole float", "bool", "none", "tuple", "mixed"],
     )
-    def test_concept_ids_must_be_integers(self, given):
-        with pytest.raises(TypeError, match="concept_ids must contain integers"):
-            _lenient_filter(concept_ids=given)
+    @pytest.mark.parametrize("field", ["concept_ids", "excluded_concept_ids"])
+    def test_concept_ids_must_be_integers(self, field, given):
+        with pytest.raises(TypeError, match=f"{field} must contain integers"):
+            _lenient_filter(**{field: given})
 
-    @pytest.mark.parametrize("field", ["domains", "vocabularies"])
+    @pytest.mark.parametrize(
+        "field", ["domains", "vocabularies", "excluded_domains", "excluded_vocabularies"]
+    )
     @pytest.mark.parametrize("given", [(1,), (None,), (b"Drug",), (("Drug",),), ("Drug", 1)])
     def test_names_must_be_strings(self, field, given):
         with pytest.raises(TypeError, match=f"{field} must contain strings"):
