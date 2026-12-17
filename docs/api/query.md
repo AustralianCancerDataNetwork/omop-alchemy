@@ -25,6 +25,24 @@ scope = ConceptFilter(excluded_concept_ids=missing_ids)
 combined = scope.intersect(ConceptFilter(vocabularies=("SNOMED",), require_standard=True))
 ```
 
+`apply()` constrains the `concept` table by default. A table that copies the filterable concept fields, such as an embedding table, is filtered by passing a `ConceptColumns` with its own six columns. All six are required, so the query never refers to a table it does not select from.
+
+```python
+columns = ConceptColumns(
+    concept_id=table.c.concept_id,
+    domain_id=table.c.domain_id,
+    vocabulary_id=table.c.vocabulary_id,
+    is_standard=table.c.is_standard,
+    is_classification=table.c.is_classification,
+    is_valid=table.c.is_valid,
+)
+query = concept_filter.apply(select(table.c.concept_id), columns)
+```
+
 ::: omop_alchemy.cdm.query.ConceptFilter
+    options:
+      heading_level: 3
+
+::: omop_alchemy.cdm.query.ConceptColumns
     options:
       heading_level: 3

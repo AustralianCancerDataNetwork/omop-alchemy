@@ -13,6 +13,47 @@ from omop_alchemy.statements import in_values
 
 
 @dataclass(frozen=True)
+class ConceptColumns:
+    """The SQL expressions a ``ConceptFilter`` constrains.
+
+    ``ConceptColumns.of_concept()`` reads the ``concept`` table. A table that copies the
+    filterable concept fields, such as an embedding table, supplies its own columns.
+    All six are required, so a query never mixes in a table it does not select from.
+
+    Attributes
+    ----------
+    concept_id : sqlalchemy.SQLColumnExpression
+    domain_id : sqlalchemy.SQLColumnExpression
+    vocabulary_id : sqlalchemy.SQLColumnExpression
+    is_standard : sqlalchemy.SQLColumnExpression
+        Boolean, true for standard concepts. Never ``NULL``.
+    is_classification : sqlalchemy.SQLColumnExpression
+        Boolean, true for classification concepts. Never ``NULL``.
+    is_valid : sqlalchemy.SQLColumnExpression
+        Boolean, true for concepts that are not deprecated or upgraded. Never ``NULL``.
+    """
+
+    concept_id: sa.SQLColumnExpression[Any]
+    domain_id: sa.SQLColumnExpression[Any]
+    vocabulary_id: sa.SQLColumnExpression[Any]
+    is_standard: sa.SQLColumnExpression[bool]
+    is_classification: sa.SQLColumnExpression[bool]
+    is_valid: sa.SQLColumnExpression[bool]
+
+    @classmethod
+    def of_concept(cls) -> ConceptColumns:
+        """Return the columns of the CDM ``concept`` table."""
+        return cls(
+            concept_id=Concept.concept_id,
+            domain_id=Concept.domain_id,
+            vocabulary_id=Concept.vocabulary_id,
+            is_standard=Concept.is_standard_expr(),
+            is_classification=Concept.is_classification_expr(),
+            is_valid=Concept.is_valid_expr(),
+        )
+
+
+@dataclass(frozen=True)
 class ConceptFilter:
     """Search constraints for plain CDM ``concept``-table queries.
 
@@ -105,37 +146,47 @@ class ConceptFilter:
                         f"ConceptFilter.{name} and excluded_{name} overlap: {tuple(sorted(overlap))}."
                     )
 
-    def apply(self, query: sa.Select) -> sa.Select:
-        """Apply filter constraints to a Select whose FROM clause includes Concept."""
+    def apply(self, query: sa.Select, columns: ConceptColumns | None = None) -> sa.Select:
+        """Apply the filter constraints to a Select.
+
+        Parameters
+        ----------
+        query : sqlalchemy.Select
+            Query whose FROM clause includes the table of ``columns``.
+        columns : ConceptColumns, optional
+            Columns to constrain. Defaults to the ``concept`` table.
+
+        Returns
+        -------
+        sqlalchemy.Select
+        """
+        columns = columns or ConceptColumns.of_concept()
         if self.concept_ids is not None:
-            query = query.where(in_values(Concept.concept_id, self.concept_ids))
+            query = query.where(in_values(columns.concept_id, self.concept_ids))
 
         if self.domains is not None:
-            query = query.where(in_values(Concept.domain_id, self.domains))
+            query = query.where(in_values(columns.domain_id, self.domains))
 
         if self.vocabularies is not None:
-            query = query.where(in_values(Concept.vocabulary_id, self.vocabularies))
+            query = query.where(in_values(columns.vocabulary_id, self.vocabularies))
 
         if self.excluded_concept_ids is not None:
-            query = query.where(~in_values(Concept.concept_id, self.excluded_concept_ids))
+            query = query.where(~in_values(columns.concept_id, self.excluded_concept_ids))
 
         if self.excluded_domains is not None:
-            query = query.where(~in_values(Concept.domain_id, self.excluded_domains))
+            query = query.where(~in_values(columns.domain_id, self.excluded_domains))
 
         if self.excluded_vocabularies is not None:
-            query = query.where(~in_values(Concept.vocabulary_id, self.excluded_vocabularies))
+            query = query.where(~in_values(columns.vocabulary_id, self.excluded_vocabularies))
 
         if self.require_standard:
             query = query.where(
-                sa.or_(
-                    Concept.is_standard_expr(),
-                    Concept.is_classification_expr(),
-                )
+                sa.or_(columns.is_standard, columns.is_classification)
                 if self.include_classification
-                else Concept.is_standard_expr()
+                else columns.is_standard
             )
         if self.require_active:
-            query = query.where(Concept.is_valid_expr())
+            query = query.where(columns.is_valid)
 
         return query
 

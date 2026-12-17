@@ -21,7 +21,7 @@ from omop_alchemy.cdm.model.vocabulary import (
     Relationship,
     Source_To_Concept_Map,
 )
-from omop_alchemy.cdm.query import ConceptFilter
+from omop_alchemy.cdm.query import ConceptColumns, ConceptFilter
 
 
 def _seed_flagged_concept(session, concept_id, *, standard_concept=None, invalid_reason=None):
@@ -259,6 +259,87 @@ class TestConceptFilterExclusions:
 
         assert str(compiled(1)) == str(compiled(70_000))
         assert len(compiled(70_000).params) == 2
+
+
+class TestConceptColumns:
+    """A filter constrains the columns it is given, and the concept table by default."""
+
+    @staticmethod
+    def _copy_table() -> sa.Table:
+        return sa.Table(
+            "concept_copy",
+            sa.MetaData(),
+            sa.Column("cid", sa.Integer),
+            sa.Column("dom", sa.String),
+            sa.Column("voc", sa.String),
+            sa.Column("std", sa.Boolean),
+            sa.Column("cls", sa.Boolean),
+            sa.Column("val", sa.Boolean),
+        )
+
+    @classmethod
+    def _columns(cls, table: sa.Table) -> ConceptColumns:
+        return ConceptColumns(
+            concept_id=table.c.cid,
+            domain_id=table.c.dom,
+            vocabulary_id=table.c.voc,
+            is_standard=table.c.std,
+            is_classification=table.c.cls,
+            is_valid=table.c.val,
+        )
+
+    def test_default_columns_are_the_concept_table(self):
+        query = sa.select(Concept.concept_id)
+        concept_filter = ConceptFilter(
+            concept_ids=(1, 2),
+            excluded_vocabularies=("SNOMED",),
+            require_standard=True,
+            include_classification=True,
+            require_active=True,
+        )
+
+        assert str(concept_filter.apply(query)) == str(
+            concept_filter.apply(query, ConceptColumns.of_concept())
+        )
+
+    def test_other_columns_select_the_same_rows_without_touching_concept(self):
+        table = self._copy_table()
+        engine = sa.create_engine("sqlite://")
+        table.metadata.create_all(engine)
+        rows = [
+            (1, "Drug", "RxNorm", True, False, True),
+            (2, "Drug", "RxNorm", False, True, True),
+            (3, "Condition", "SNOMED", True, False, False),
+            (4, "Condition", "SNOMED", False, False, True),
+        ]
+        with engine.begin() as connection:
+            connection.execute(
+                sa.insert(table),
+                [dict(zip(("cid", "dom", "voc", "std", "cls", "val"), row)) for row in rows],
+            )
+
+        def selected(concept_filter: ConceptFilter) -> set[int]:
+            query = concept_filter.apply(sa.select(table.c.cid), self._columns(table))
+            assert query.get_final_froms() == [table]
+            with engine.connect() as connection:
+                return set(connection.execute(query).scalars())
+
+        assert selected(ConceptFilter()) == {1, 2, 3, 4}
+        assert selected(ConceptFilter(excluded_vocabularies=("SNOMED",))) == {1, 2}
+        assert selected(ConceptFilter(domains=("Condition",), require_active=True)) == {4}
+        assert selected(ConceptFilter(require_standard=True)) == {1, 3}
+        assert selected(ConceptFilter(require_standard=True, include_classification=True)) == {
+            1,
+            2,
+            3,
+        }
+        assert selected(
+            ConceptFilter(concept_ids=(1, 3, 4), excluded_vocabularies=("SNOMED",))
+        ) == {1}
+
+    def test_every_column_is_required(self):
+        with pytest.raises(TypeError):
+            ConceptColumns(concept_id=sa.column("cid"))  # ty: ignore[missing-argument]
 
 
 class TestConceptFilterOverlap:
