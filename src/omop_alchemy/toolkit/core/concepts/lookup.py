@@ -20,10 +20,11 @@ import sqlalchemy as sa
 import sqlalchemy.orm as so
 
 from omop_alchemy.cdm.model import ConceptRow
-from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Ancestor, Concept_Synonym
+from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Synonym
 from omop_alchemy.cdm.query import ConceptFilter
 from omop_alchemy.statements import in_values
 
+from .ancestry import AncestryColumn, AncestryDirection, ancestry_select
 from .normalizers import normalize_default
 
 Normaliser = Callable[[str], str]
@@ -268,21 +269,22 @@ class OMOPConceptSource:
 
         query = sa.select(Concept)
         if parents:
+            descendants = ancestry_select(
+                parents, AncestryDirection.DESCENDANTS, include_self=True
+            ).subquery()
             query = query.join(
-                Concept_Ancestor,
-                Concept_Ancestor.descendant_concept_id == Concept.concept_id,
-            ).where(in_values(Concept_Ancestor.ancestor_concept_id, parents))
+                descendants, descendants.c[AncestryColumn.other] == Concept.concept_id
+            )
 
         query = ConceptFilter(
             domains=(domain_id,) if domain_id else None,
             vocabularies=tuple(vocabulary_id) if vocabulary_id else None,
+            concept_classes=tuple(concept_class_id) if concept_class_id else None,
             require_standard=apply_standard,
             include_classification=include_classification,
             require_active=require_active,
         ).apply(query)
 
-        if concept_class_id:
-            query = query.where(in_values(Concept.concept_class_id, concept_class_id))
         if code_filter:
             query = query.where(Concept.concept_code.ilike(f"%{code_filter}%"))
 
