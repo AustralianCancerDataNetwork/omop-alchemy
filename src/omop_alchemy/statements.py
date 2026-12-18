@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
+import sqlalchemy.orm as so
 from oa_configurator import Dialect
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import CompileError
@@ -157,3 +159,72 @@ def in_values(column: sa.SQLColumnExpression[Any], values: Iterable[Any]) -> sa.
         Usable directly in a ``WHERE`` clause.
     """
     return InValues(column, values)
+
+
+@dataclass(frozen=True)
+class Page[RowT: tuple[Any, ...]]:
+    """One window of an ordered result and the size of the whole result.
+
+    Attributes
+    ----------
+    rows : list[sqlalchemy.Row]
+        The rows of the window, in page order.
+    total : int
+        Rows in the whole result, not only the window.
+    """
+
+    rows: list[sa.Row[RowT]]
+    total: int
+
+
+def page[RowT: tuple[Any, ...]](
+    session: so.Session | sa.Connection,
+    stmt: sa.Select[RowT],
+    *,
+    order_by: Sequence[sa.ColumnElement[Any]],
+    limit: int,
+    offset: int,
+) -> Page[RowT]:
+    """Return one window of stmt in a fixed order, with the exact total.
+
+    ``order_by`` replaces any ordering of stmt. Its last key must be unique
+    across the rows of stmt, otherwise rows with equal keys can move between
+    pages. The total counts stmt without ordering or window, in a second
+    statement.
+
+    Parameters
+    ----------
+    session : sqlalchemy.orm.Session or sqlalchemy.Connection
+        Runs both statements.
+    stmt : sqlalchemy.Select
+        The unpaged statement. It is not modified.
+    order_by : collections.abc.Sequence[sqlalchemy.ColumnElement]
+        Sort keys of the page order, at least one.
+    limit : int
+        Maximum number of rows in the window, at least 1. A window near the
+        end of the result holds fewer rows, and one past the end holds none.
+    offset : int
+        Rows skipped before the window, at least 0.
+
+    Returns
+    -------
+    Page
+        The rows of the window and the total.
+
+    Raises
+    ------
+    ValueError
+        If ``order_by`` is empty, ``limit`` is below 1 or ``offset`` is below 0.
+    """
+    if not order_by:
+        raise ValueError("page needs at least one order_by key")
+    if limit < 1:
+        raise ValueError(f"limit must be at least 1, got {limit}")
+    if offset < 0:
+        raise ValueError(f"offset must be at least 0, got {offset}")
+    unordered = stmt.order_by(None)
+    total = session.execute(
+        sa.select(sa.func.count()).select_from(unordered.subquery())
+    ).scalar_one()
+    window = unordered.order_by(*order_by).limit(limit).offset(offset)
+    return Page(rows=list(session.execute(window).all()), total=total)
