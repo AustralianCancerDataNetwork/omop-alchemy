@@ -34,3 +34,22 @@ query = select(Concept).where(in_values(Concept.concept_id, concept_ids))
 ::: omop_alchemy.statements.in_values
     options:
       heading_level: 3
+
+## Paging an ordered result
+
+`page()` returns one window of a statement with the exact total of the whole result, for callers that answer paged requests. The order is a required argument and replaces any ordering of the statement, so no page is unordered; its last key must be unique, otherwise rows with equal keys can move between pages. `limit` must be at least 1 and `offset` at least 0. The total runs as a second count statement. `stream()` reads a whole result in batches, `page()` reads one window of it.
+
+```python
+from omop_alchemy.statements import page
+
+result = page(session, select(Concept.concept_id), order_by=[Concept.concept_id], limit=50, offset=100)
+result.rows, result.total
+```
+
+::: omop_alchemy.statements.page
+    options:
+      heading_level: 3
+
+::: omop_alchemy.statements.Page
+    options:
+      heading_level: 3
