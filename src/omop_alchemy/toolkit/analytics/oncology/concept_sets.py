@@ -129,3 +129,10 @@ def tumor_size_modifier_concept_id() -> int:
     return int(
         default_semantics_runtime().condition_modifiers.numeric_condition_modifiers.tumor_size
     )
+
+
+def actual_external_beam_dose_concept_id() -> int:
+    """Exact numeric modifier concept for recorded external-beam dose."""
+    return int(
+        default_semantics_runtime().treatment_modifiers.numeric_procedure_modifiers.actual_external_beam_dose
+    )

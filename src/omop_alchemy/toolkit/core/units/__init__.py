@@ -9,7 +9,8 @@ and will not accept.
 kilograms and centimetres, driven by the unit concept on each row rather
 than by guesswork.  ``default_body_unit_conversion_rules`` supplies the
 standard rule set; ``INCH_TO_CM`` and ``LB_US_TO_KG`` are the underlying
-factors where a caller needs them directly.
+factors where a caller needs them directly. ``RadiationDoseUnitConversionRules``
+converts physical absorbed dose in gray and centigray to gray.
 
 A reading whose unit concept is unrecognised is not converted and not
 silently passed through — callers are told the value could not be
@@ -25,12 +26,24 @@ from .body_units import (
     default_body_size_unit_concepts,
     default_body_unit_conversion_rules,
 )
+from .radiation_dose import (
+    CGY_TO_GY,
+    RadiationDoseUnitConcepts,
+    RadiationDoseUnitConversionRules,
+    default_radiation_dose_unit_concepts,
+    default_radiation_dose_unit_conversion_rules,
+)
 
 __all__ = [
+    "CGY_TO_GY",
     "INCH_TO_CM",
     "LB_US_TO_KG",
     "BodySizeUnitConcepts",
     "BodyUnitConversionRules",
+    "RadiationDoseUnitConcepts",
+    "RadiationDoseUnitConversionRules",
     "default_body_size_unit_concepts",
     "default_body_unit_conversion_rules",
+    "default_radiation_dose_unit_concepts",
+    "default_radiation_dose_unit_conversion_rules",
 ]
