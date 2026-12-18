@@ -65,6 +65,12 @@ Nothing here touches a database at import time: specs are declarative and
 registries build on first request.
 """
 
+from .ancestry import (
+    AncestryColumn,
+    AncestryDirection,
+    ancestry_page,
+    ancestry_select,
+)
 from .groups import (
     ConceptGroupSpec,
     ResolvedConceptGroup,
@@ -113,6 +119,8 @@ __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
     "STANDARD_CONCEPT_MAPPING_COLUMNS",
     "STANDARD_CONCEPT_MAPPING_UNIQUENESS",
+    "AncestryColumn",
+    "AncestryDirection",
     "CacheStats",
     "ConceptGroupAnchors",
     "ConceptGroupRegistry",
@@ -127,6 +135,8 @@ __all__ = [
     "SemanticUnitRef",
     "StandardConceptMappingColumn",
     "StandardConceptMappingSpec",
+    "ancestry_page",
+    "ancestry_select",
     "build_concept_group",
     "clear_concept_group_cache",
     "compose_normalizers",
