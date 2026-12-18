@@ -184,6 +184,8 @@ class TestConceptFilterApply:
         assert not ConceptFilter(excluded_concept_ids=(1,)).is_empty()
         assert not ConceptFilter(excluded_domains=("Drug",)).is_empty()
         assert not ConceptFilter(excluded_vocabularies=("SNOMED",)).is_empty()
+        assert not ConceptFilter(concept_classes=("Ingredient",)).is_empty()
+        assert not ConceptFilter(excluded_concept_classes=("Ingredient",)).is_empty()
         # include_classification widens require_standard rather than
         # constraining on its own, so it must not make a filter non-empty.
         assert ConceptFilter(include_classification=True).is_empty()
@@ -191,11 +193,11 @@ class TestConceptFilterApply:
 
 def _seed_concepts(session) -> None:
     """Add four concepts spread over two vocabularies and two domains."""
-    for concept_id, vocabulary_id, domain_id in (
-        (940001, "SNOMED", "Condition"),
-        (940002, "SNOMED", "Drug"),
-        (940003, "LOINC", "Condition"),
-        (940004, "LOINC", "Drug"),
+    for concept_id, vocabulary_id, domain_id, concept_class_id in (
+        (940001, "SNOMED", "Condition", "Clinical Finding"),
+        (940002, "SNOMED", "Drug", "Clinical Drug"),
+        (940003, "LOINC", "Condition", "Clinical Finding"),
+        (940004, "LOINC", "Drug", "Clinical Drug"),
     ):
         session.add(
             Concept(
@@ -203,7 +205,7 @@ def _seed_concepts(session) -> None:
                 concept_name=f"exclusion fixture {concept_id}",
                 domain_id=domain_id,
                 vocabulary_id=vocabulary_id,
-                concept_class_id="Clinical Finding",
+                concept_class_id=concept_class_id,
                 concept_code=f"exclusion-{concept_id}",
                 valid_start_date=date(1970, 1, 1),
                 valid_end_date=date(2099, 12, 31),
@@ -225,6 +227,9 @@ EXCLUSION_CASES = [
     (ConceptFilter(excluded_concept_ids=()), {940001, 940002, 940003, 940004}),
     (ConceptFilter(vocabularies=("SNOMED",), excluded_concept_ids=(940001,)), {940002}),
     (ConceptFilter(domains=("Drug",), excluded_vocabularies=("SNOMED",)), {940004}),
+    (ConceptFilter(concept_classes=("Clinical Drug",)), {940002, 940004}),
+    (ConceptFilter(excluded_concept_classes=("Clinical Drug",)), {940001, 940003}),
+    (ConceptFilter(concept_classes=("Clinical Drug",), excluded_vocabularies=("LOINC",)), {940002}),
 ]
 
 
@@ -240,6 +245,9 @@ class TestConceptFilterExclusions:
             "empty exclusion drops nothing",
             "inclusion and exclusion on different fields",
             "included domain with excluded vocabulary",
+            "concept class",
+            "excluded concept class",
+            "concept class with excluded vocabulary",
         ],
     )
     def test_excluded_values_are_dropped(self, session, concept_filter, expected):
@@ -337,6 +345,19 @@ class TestConceptColumns:
             ConceptFilter(concept_ids=(1, 3, 4), excluded_vocabularies=("SNOMED",))
         ) == {1}
 
+    @pytest.mark.parametrize(
+        "concept_filter",
+        [
+            ConceptFilter(concept_classes=("Clinical Drug",)),
+            ConceptFilter(excluded_concept_classes=()),
+        ],
+        ids=["included", "excluded"],
+    )
+    def test_concept_classes_need_a_concept_class_column(self, concept_filter):
+        table = self._copy_table()
+        with pytest.raises(ValueError, match="no concept_class_id"):
+            concept_filter.apply(sa.select(table.c.cid), self._columns(table))
+
     def test_every_column_is_required(self):
         with pytest.raises(TypeError):
             ConceptColumns(concept_id=sa.column("cid"))  # ty: ignore[missing-argument]
@@ -349,6 +370,7 @@ class TestConceptFilterOverlap:
             "concept_ids": (1, 2),
             "domains": ("Drug", "Condition"),
             "vocabularies": ("A", "B"),
+            "concept_classes": ("Clinical Drug", "Ingredient"),
         }
         shared = values[field][:1]
 
@@ -373,6 +395,18 @@ class TestConceptFilterIntersect:
 
         assert result.concept_ids == (2, 3)
         assert result.vocabularies == ("LOINC",)
+
+    def test_concept_classes_intersect_and_their_exclusions_unite(self):
+        a = ConceptFilter(
+            concept_classes=("Clinical Drug", "Ingredient"),
+            excluded_concept_classes=("Brand Name",),
+        )
+        b = ConceptFilter(concept_classes=("Ingredient",), excluded_concept_classes=("Dose Form",))
+
+        result = a.intersect(b)
+
+        assert result.concept_classes == ("Ingredient",)
+        assert result.excluded_concept_classes == ("Brand Name", "Dose Form")
 
     def test_exclusion_tuples_unite(self):
         a = ConceptFilter(excluded_concept_ids=(1, 2), excluded_domains=("Drug",))
@@ -477,6 +511,8 @@ class TestConceptFilterNormalisation:
             ("excluded_vocabularies", ("SNOMED", "LOINC", "LOINC"), ("LOINC", "SNOMED")),
             ("excluded_domains", ("Drug", "Condition", "Drug"), ("Condition", "Drug")),
             ("excluded_concept_ids", (3, 1, 2, 3), (1, 2, 3)),
+            ("concept_classes", ("Ingredient", "Clinical Drug"), ("Clinical Drug", "Ingredient")),
+            ("excluded_concept_classes", ("Ingredient", "Ingredient"), ("Ingredient",)),
         ],
     )
     def test_tuples_become_sorted_without_duplicates(self, field, given, expected):
@@ -530,7 +566,15 @@ class TestConceptFilterNormalisation:
             _lenient_filter(**{field: given})
 
     @pytest.mark.parametrize(
-        "field", ["domains", "vocabularies", "excluded_domains", "excluded_vocabularies"]
+        "field",
+        [
+            "domains",
+            "vocabularies",
+            "concept_classes",
+            "excluded_domains",
+            "excluded_vocabularies",
+            "excluded_concept_classes",
+        ],
     )
     @pytest.mark.parametrize("given", [(1,), (None,), (b"Drug",), (("Drug",),), ("Drug", 1)])
     def test_names_must_be_strings(self, field, given):

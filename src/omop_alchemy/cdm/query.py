@@ -18,7 +18,8 @@ class ConceptColumns:
 
     ``ConceptColumns.of_concept()`` reads the ``concept`` table. A table that copies the
     filterable concept fields, such as an embedding table, supplies its own columns.
-    All six are required, so a query never mixes in a table it does not select from.
+    The first six are required, so a query never mixes in a table it does not select from.
+    ``concept_class_id`` is optional for tables without concept classes.
 
     Attributes
     ----------
@@ -31,6 +32,8 @@ class ConceptColumns:
         Boolean, true for classification concepts. Never ``NULL``.
     is_valid : sqlalchemy.SQLColumnExpression
         Boolean, true for concepts that are not deprecated or upgraded. Never ``NULL``.
+    concept_class_id : sqlalchemy.SQLColumnExpression, optional
+        Concept class of each concept. ``None`` for a table without it.
     """
 
     concept_id: sa.SQLColumnExpression[Any]
@@ -39,6 +42,7 @@ class ConceptColumns:
     is_standard: sa.SQLColumnExpression[bool]
     is_classification: sa.SQLColumnExpression[bool]
     is_valid: sa.SQLColumnExpression[bool]
+    concept_class_id: sa.SQLColumnExpression[Any] | None = None
 
     @classmethod
     def of_concept(cls) -> ConceptColumns:
@@ -50,6 +54,7 @@ class ConceptColumns:
             is_standard=Concept.is_standard_expr(),
             is_classification=Concept.is_classification_expr(),
             is_valid=Concept.is_valid_expr(),
+            concept_class_id=Concept.concept_class_id,
         )
 
 
@@ -85,10 +90,14 @@ class ConceptFilter:
         Drop concepts in these OMOP domains from the results.
     excluded_vocabularies : tuple[str, ...], optional
         Drop concepts from these vocabularies from the results.
+    concept_classes : tuple[str, ...], optional
+        Restrict results to concepts in these concept classes.
+    excluded_concept_classes : tuple[str, ...], optional
+        Drop concepts in these concept classes from the results.
 
     Notes
     -----
-    - The ID, domain, vocabulary and their excluded fields are sets in meaning, so duplicates
+    - The ID, domain, vocabulary, concept class and their excluded fields are sets in meaning, so duplicates
       are removed and the values are sorted when the filter is created. Equal filters
       compare and hash equal and can key a cache.
     - An empty inclusion tuple matches no concepts and an empty exclusion tuple drops none.
@@ -96,7 +105,9 @@ class ConceptFilter:
     - A value cannot be in both a field and its excluded counterpart (for example ``domains``
       and ``excluded_domains``). A ``ValueError`` is raised when the filter is created.
     - A ``TypeError`` is raised for a value that is not a tuple, and for elements that are
-      not integers (concept IDs) or strings (domains, vocabularies).
+      not integers (concept IDs) or strings (domains, vocabularies, concept classes).
+    - The concept class fields need ``ConceptColumns.concept_class_id``. ``apply`` raises a
+      ``ValueError`` when they are set and the columns have none.
     """
 
     concept_ids: tuple[int, ...] | None = None
@@ -108,16 +119,20 @@ class ConceptFilter:
     excluded_concept_ids: tuple[int, ...] | None = None
     excluded_domains: tuple[str, ...] | None = None
     excluded_vocabularies: tuple[str, ...] | None = None
+    concept_classes: tuple[str, ...] | None = None
+    excluded_concept_classes: tuple[str, ...] | None = None
 
     _INCLUDED: ClassVar[dict[str, type]] = {
         "concept_ids": numbers.Integral,
         "domains": str,
         "vocabularies": str,
+        "concept_classes": str,
     }
     _EXCLUDED: ClassVar[dict[str, type]] = {
         "excluded_concept_ids": numbers.Integral,
         "excluded_domains": str,
         "excluded_vocabularies": str,
+        "excluded_concept_classes": str,
     }
 
     def __post_init__(self) -> None:
@@ -159,8 +174,24 @@ class ConceptFilter:
         Returns
         -------
         sqlalchemy.Select
+
+        Raises
+        ------
+        ValueError
+            If a concept class field is set and ``columns`` has no ``concept_class_id``.
         """
         columns = columns or ConceptColumns.of_concept()
+        if self.concept_classes is not None or self.excluded_concept_classes is not None:
+            if columns.concept_class_id is None:
+                raise ValueError(
+                    "ConceptFilter sets concept classes, but the columns have no concept_class_id."
+                )
+            if self.concept_classes is not None:
+                query = query.where(in_values(columns.concept_class_id, self.concept_classes))
+            if self.excluded_concept_classes is not None:
+                query = query.where(
+                    ~in_values(columns.concept_class_id, self.excluded_concept_classes)
+                )
         if self.concept_ids is not None:
             query = query.where(in_values(columns.concept_id, self.concept_ids))
 
@@ -193,12 +224,7 @@ class ConceptFilter:
     def is_empty(self) -> bool:
         """Return ``True`` if no constraints are set."""
         return (
-            self.concept_ids is None
-            and self.domains is None
-            and self.vocabularies is None
-            and self.excluded_concept_ids is None
-            and self.excluded_domains is None
-            and self.excluded_vocabularies is None
+            all(getattr(self, name) is None for name in self._INCLUDED | self._EXCLUDED)
             and not self.require_standard
             and not self.require_active
         )

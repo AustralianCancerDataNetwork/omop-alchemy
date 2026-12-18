@@ -16,7 +16,7 @@ concept_filter = ConceptFilter(
 query = concept_filter.apply(select(Concept))
 ```
 
-All fields are optional and combinable. `excluded_concept_ids`, `excluded_domains` and `excluded_vocabularies` drop matching concepts. A value cannot be both included and excluded, and creating such a filter raises `ValueError`. Every list is sent as one bind parameter, so its length does not hit the driver limit.
+All fields are optional and combinable. `concept_classes` restricts to concept classes. `excluded_concept_ids`, `excluded_domains`, `excluded_vocabularies` and `excluded_concept_classes` drop matching concepts. A value cannot be both included and excluded, and creating such a filter raises `ValueError`. Every list is sent as one bind parameter, so its length does not hit the driver limit.
 
 `intersect()` combines two filters into one that admits only what both admit, which is how a caller adds its own constraints to a base filter.
 
@@ -25,7 +25,7 @@ scope = ConceptFilter(excluded_concept_ids=missing_ids)
 combined = scope.intersect(ConceptFilter(vocabularies=("SNOMED",), require_standard=True))
 ```
 
-`apply()` constrains the `concept` table by default. A table that copies the filterable concept fields, such as an embedding table, is filtered by passing a `ConceptColumns` with its own six columns. All six are required, so the query never refers to a table it does not select from.
+`apply()` constrains the `concept` table by default. A table that copies the filterable concept fields, such as an embedding table, is filtered by passing a `ConceptColumns` with its own six columns. All six are required, so the query never refers to a table it does not select from. `concept_class_id` is optional; a filter that sets concept classes raises `ValueError` on columns without it.
 
 ```python
 columns = ConceptColumns(
