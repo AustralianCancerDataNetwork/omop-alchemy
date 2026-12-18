@@ -201,8 +201,8 @@ def page[RowT: tuple[Any, ...]](
     order_by : collections.abc.Sequence[sqlalchemy.ColumnElement]
         Sort keys of the page order, at least one.
     limit : int
-        Maximum number of rows in the window, at least 1. Pages with a
-        larger limit than the total return only the total number of rows.
+        Maximum number of rows in the window, at least 1. A window near the
+        end of the result holds fewer rows, and one past the end holds none.
     offset : int
         Rows skipped before the window, at least 0.
 
