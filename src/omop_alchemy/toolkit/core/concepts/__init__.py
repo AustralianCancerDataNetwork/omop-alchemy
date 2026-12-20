@@ -84,6 +84,7 @@ from .normalizers import (
     site_to_NOS,
     strip_uicc,
 )
+from .oracle import AlchemyVocabularyOracle
 from .registry import (
     DEFAULT_MAX_CACHE_BYTES,
     CacheStats,
@@ -113,6 +114,7 @@ __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
     "STANDARD_CONCEPT_MAPPING_COLUMNS",
     "STANDARD_CONCEPT_MAPPING_UNIQUENESS",
+    "AlchemyVocabularyOracle",
     "CacheStats",
     "ConceptGroupAnchors",
     "ConceptGroupRegistry",

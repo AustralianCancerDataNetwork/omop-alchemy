@@ -56,6 +56,21 @@ Supplying `valid_on` makes the relationship and target date ranges part of the q
 
 ::: omop_alchemy.toolkit.core.concepts
 
+## Answer projection's vocabulary questions
+
+omop-semantics projection checks concepts against the vocabulary (domain, standard status, descendants of an anchor, closed answer lists, reverse relationships) through a `VocabularyOracle` it is given. `AlchemyVocabularyOracle` answers those questions from the CDM vocabulary tables, so projection runs against an OMOP database with nothing else installed:
+
+```python
+import sqlalchemy.orm as so
+from omop_alchemy.toolkit.core.concepts import AlchemyVocabularyOracle
+from omop_semantics.projection import ShapeRuntime
+
+oracle = AlchemyVocabularyOracle(so.sessionmaker(vocab_engine))
+shapes = ShapeRuntime.from_yaml_paths(site_paths, oracle=oracle)
+```
+
+Pass a session factory, used once per question, or a `Session` you own, which is used as it is and left open. Descendants follow the concept-set contract: `concept_ancestor`, self rows included. omop-semantics caches every answer, so the oracle does not. It needs the `semantics` extra, and its tests run omop-semantics' `check_vocabulary_oracle` against it.
+
 ## Identify events across CDM tables
 
 A Measurement and a Procedure Occurrence may have the same numeric primary key. Code that combines tables must therefore carry the source table as part of event identity:
