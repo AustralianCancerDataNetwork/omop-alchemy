@@ -50,7 +50,7 @@ duckdb = [
 ]
 
 semantics = [
-  "omop-semantics>=0.12,<0.13",
+  "omop-semantics>=1.0,<1.1",
 ]
 
 dev = [
