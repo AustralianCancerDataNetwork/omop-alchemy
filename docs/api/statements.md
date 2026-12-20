@@ -42,7 +42,9 @@ query = select(Concept).where(in_values(Concept.concept_id, concept_ids))
 ```python
 from omop_alchemy.statements import page
 
-result = page(session, select(Concept.concept_id), order_by=[Concept.concept_id], limit=50, offset=100)
+result = page(
+    session, select(Concept.concept_id), order_by=[Concept.concept_id], limit=50, offset=100
+)
 result.rows, result.total
 ```
 
