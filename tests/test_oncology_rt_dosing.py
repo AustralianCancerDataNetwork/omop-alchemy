@@ -283,6 +283,35 @@ def test_episode_dose_queries_are_explicit_and_share_one_cached_read(monkeypatch
     assert calls == [(session, {1, 2})]
 
 
+def test_custom_unit_rules_reuse_cached_readings(monkeypatch):
+    class Episode(OncologyRTDosingMixin):
+        def __init__(self):
+            self.rt_procedures = [_procedure(1), _procedure(2)]
+            for procedure in self.rt_procedures:
+                procedure.procedure_source_value = "verified-target"
+
+    calls = []
+
+    def read(attached_session, procedure_ids):
+        calls.append(procedure_ids)
+        return [_dose(1, 100, 200, 101), _dose(2, 101, 300, 101)]
+
+    path = "omop_alchemy.toolkit.analytics.oncology.oncology_rt_dosing"
+    monkeypatch.setattr(f"{path}.read_rt_dose_measurements", read)
+    monkeypatch.setattr(f"{path}.require_session", lambda _episode: object())
+    episode = Episode()
+    rules = RadiationDoseUnitConversionRules(units=RadiationDoseUnitConcepts(gy=100, cgy=101))
+
+    (default,) = episode.summarize_rt_dose_by_site(comparable_groups={"verified-target"})
+    assert default.total_dose_gy is None
+
+    (custom,) = episode.summarize_rt_dose_by_site(
+        comparable_groups={"verified-target"}, unit_rules=rules
+    )
+    assert custom.total_dose_gy == 5.0
+    assert calls == [{1, 2}]
+
+
 def test_reader_accepts_custom_unit_concepts(fresh_engine):
     from orm_loader.helpers import Base
 

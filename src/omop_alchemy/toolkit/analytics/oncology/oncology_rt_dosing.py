@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
 from math import fsum, isfinite
@@ -250,21 +250,12 @@ class OncologyRTDosingMixin:
         """Load linked readings and total only caller-verified site groups.
 
         Deployments with local dose unit concepts can pass matching conversion
-        rules. The default rules use the cached episode readings.
+        rules. Either way the cached episode readings are reused; the rules only
+        change how each reading converts to Gy.
         """
-        if unit_rules is None:
-            dose_measurements = self.rt_dose_measurements
-        else:
-            procedure_ids = {
-                procedure.procedure_occurrence_id for procedure in self.rt_procedures
-            }
-            dose_measurements = (
-                read_rt_dose_measurements(
-                    require_session(self), procedure_ids, unit_rules=unit_rules
-                )
-                if procedure_ids
-                else []
-            )
+        dose_measurements = self.rt_dose_measurements
+        if unit_rules is not None:
+            dose_measurements = [replace(m, unit_rules=unit_rules) for m in dose_measurements]
         return summarize_rt_procedures_by(
             self.rt_procedures,
             rt_site_key,
