@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import ClassVar
 
 import pytest
 
@@ -12,8 +11,8 @@ from omop_alchemy.toolkit.analytics.body_metrics import (
     MeasurementReading,
     WeightTrajectoryMixin,
     WeightTrajectorySummary,
+    measurement_series,
 )
-from omop_alchemy.toolkit.analytics.body_metrics import measurement_series
 from omop_alchemy.toolkit.analytics.oncology import (
     CriticalWeightLossSummary,
     OncologyCriticalWeightLossMixin,
@@ -66,7 +65,7 @@ def test_weight_trajectory_reads_snomed_and_loinc_measurements(monkeypatch):
     monkeypatch.setattr(measurement_series, "object_session", lambda _: None)
 
     class DetachedEpisode(WeightTrajectoryMixin):
-        events: ClassVar[list[Measurement]] = []
+        events: list[Measurement]
 
     rules = BodyMetricRules.default()
     episode = DetachedEpisode()
@@ -91,7 +90,7 @@ def test_weight_trajectory_reads_snomed_and_loinc_measurements(monkeypatch):
 
     assert [reading.concept_id for reading in episode.weight_readings] == [4099154, 3025315]
     assert [reading.concept_id for reading in episode.height_readings_cm] == [607590, 3036277]
-    assert episode.latest_weight.value == pytest.approx(68.0388555)
+    assert episode.weight_readings[-1].value == pytest.approx(68.0388555)
     assert episode.height_readings_cm[-1].value == pytest.approx(170.18)
 
 
