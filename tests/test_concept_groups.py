@@ -6,12 +6,15 @@ import subprocess
 import sys
 import warnings
 from dataclasses import dataclass
+from datetime import date
 
 import pytest
 import sqlalchemy as sa
 import sqlalchemy.orm as so
 from sqlalchemy import event
 
+from omop_alchemy.cdm.model.vocabulary import Concept
+from omop_alchemy.cdm.query import ConceptFilter
 from omop_alchemy.toolkit.core.concepts import (
     ConceptGroupSpec,
     SemanticUnitRef,
@@ -105,7 +108,7 @@ def test_semantic_unit_reference_rejects_empty_paths(value_set: str, unit: str):
 
 # ── resolution semantics ────────────────────────────────────────────────────
 # The fixture vocabulary contains only one self-ancestor row; these tests insert
-# the additional ancestry they need. They call build_concept_group directly rather than
+# the concepts and ancestry they need. They call build_concept_group directly rather than
 # going through the registry: the registry deliberately builds in its own
 # session, so it would not see uncommitted rows.
 
@@ -118,7 +121,27 @@ ANC = sa.table(
 )
 
 
+def _concepts(session, concept_ids, standard_concept="S"):
+    """Insert concept rows, since members are read from concept."""
+    session.add_all(
+        Concept(
+            concept_id=concept_id,
+            concept_name=f"group fixture {concept_id}",
+            domain_id="Condition",
+            vocabulary_id="SNOMED",
+            concept_class_id="Clinical Finding",
+            standard_concept=standard_concept,
+            concept_code=str(concept_id),
+            valid_start_date=date(1970, 1, 1),
+            valid_end_date=date(2099, 12, 31),
+        )
+        for concept_id in concept_ids
+    )
+    session.flush()
+
+
 def _ancestry(session, pairs):
+    _concepts(session, sorted({concept_id for pair in pairs for concept_id in pair}))
     session.execute(
         ANC.insert(),
         [
@@ -150,6 +173,7 @@ def test_excluded_parents_subtract_their_descendants(session):
 
 def test_exact_ids_are_included_without_expansion(session):
     """Exact members join the set directly, needing no ancestry at all."""
+    _concepts(session, [999999])
     group = build_concept_group(session, _spec(name="exact", parents=(), exact=(999999,)))
     assert group.ids == frozenset({999999})
 
@@ -294,7 +318,7 @@ def test_eviction_is_bounded_and_counted(session):
 
     # exact members need no ancestry, so this exercises the bound, not the vocabulary
     for name in ("a", "b"):
-        registry.register_spec(_spec(name=name, parents=(), exact=tuple(range(50))))
+        registry.register_spec(_spec(name=name, parents=(), exact=(201826,)))
 
     registry.get("a", engine=engine)
     registry.get("b", engine=engine)
@@ -366,52 +390,39 @@ def test_radiotherapy_spec_matches_governed_group():
     )
 
 
-# ── standardness flags ──────────────────────────────────────────────────────
-#
-# ConceptGroupSpec shares its standardness vocabulary with LookupSpec and
-# ConceptFilter: require_standard / include_classification. These pin that the
-# names mean the same thing here as everywhere else in the package.
+# ── concept filter ──────────────────────────────────────────────────────────
 
 
-def _rendered(spec) -> str:
-    """Compile the group's membership predicate to inspectable SQL."""
-    column = sa.column("concept_id")
-    return str(spec.expression_for(column).compile(compile_kwargs={"literal_binds": True})).lower()
+def test_concept_filter_defaults_off(session):
+    _ancestry(session, [(600, 600), (600, 601)])
+    _concepts(session, [602], standard_concept=None)
+    spec = _spec(name="unfiltered", parents=(600,), exact=(602,))
+
+    assert spec.concept_filter is None
+    assert build_concept_group(session, spec).ids == frozenset({600, 601, 602})
 
 
-def test_require_standard_defaults_off_and_adds_no_join():
-    """Historical oncology behaviour: read concept_ancestor unfiltered."""
-    spec = _spec()
+def test_concept_filter_scopes_every_member(session):
+    """The filter applies to exact members as well as to descendants."""
+    _ancestry(session, [(700, 700), (700, 701)])
+    _concepts(session, [702], standard_concept="C")
+    _concepts(session, [703], standard_concept=None)
+    session.execute(
+        ANC.insert(),
+        [
+            {
+                "ancestor_concept_id": 700,
+                "descendant_concept_id": 702,
+                "min_levels_of_separation": 1,
+                "max_levels_of_separation": 1,
+            }
+        ],
+    )
+    spec = _spec(
+        name="standard_only",
+        parents=(700,),
+        exact=(703,),
+        concept_filter=ConceptFilter(require_standard=True, include_classification=False),
+    )
 
-    assert spec.require_standard is False
-    assert "join" not in _rendered(spec)
-
-
-def test_require_standard_joins_concept_and_filters_on_the_flag():
-    spec = _spec(require_standard=True)
-    rendered = _rendered(spec)
-
-    assert "join" in rendered
-    assert "'s'" in rendered
-
-
-def test_include_classification_defaults_on_and_widens_the_predicate():
-    """A group anchored on a classification node must not silently lose it."""
-    spec = _spec(require_standard=True)
-
-    assert spec.include_classification is True
-    rendered = _rendered(spec)
-    assert "'s'" in rendered and "'c'" in rendered
-    assert " or " in rendered
-
-
-def test_include_classification_off_narrows_to_standard_only():
-    rendered = _rendered(_spec(require_standard=True, include_classification=False))
-
-    assert "'s'" in rendered
-    assert "'c'" not in rendered
-
-
-def test_include_classification_is_inert_without_require_standard():
-    """It widens require_standard; alone it constrains nothing."""
-    assert _rendered(_spec(include_classification=True)) == _rendered(_spec())
+    assert build_concept_group(session, spec).ids == frozenset({700, 701})

@@ -9,9 +9,6 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
 
 from omop_alchemy.cdm.base import ModifierFieldConcepts
-from omop_alchemy.toolkit.core.concepts import (
-    RuntimeConceptSetSpec,
-)
 from omop_alchemy.toolkit.core.events import (
     ClinicalEventColumn,
     ClinicalEventIdentity,
@@ -247,28 +244,6 @@ def test_observation_as_of_contract_excludes_future_and_breaks_ties_by_id():
 
     assert spec.requires_anchor
     assert selected.observation_id == 22
-
-
-def test_runtime_concept_set_is_normalised_without_database_access():
-    spec = RuntimeConceptSetSpec(
-        include_ancestor_ids=(300, 100, 300),
-        include_exact_ids=(900,),
-        exclude_ancestor_ids=(400,),
-        exclude_exact_ids=(901, 901),
-        require_standard=True,
-        include_classification=False,
-    )
-
-    assert spec.include_ancestor_ids == (100, 300)
-    assert spec.exclude_exact_ids == (901,)
-    assert spec.has_inclusions
-    assert spec.require_standard
-
-
-def test_runtime_concept_set_does_not_invent_concept_id_validity_policy():
-    spec = RuntimeConceptSetSpec(include_exact_ids=(0, -1, 0))
-
-    assert spec.include_exact_ids == (-1, 0)
 
 
 def _projection_contract_select() -> sa.Select:

@@ -11,6 +11,7 @@ from orm_loader.helpers import bootstrap
 
 from omop_alchemy.cdm.base import ModifierFieldConcepts
 from omop_alchemy.cdm.model import (
+    Concept,
     Concept_Ancestor,
     Drug_Exposure,
     Episode,
@@ -210,6 +211,24 @@ def oncology_session(fresh_engine, fresh_resolved) -> Iterator[so.Session]:
                     episode_event_field_concept_id=(ModifierFieldConcepts.PROCEDURE_OCCURRENCE),
                 ),
             ]
+        )
+        seed.add_all(
+            Concept(
+                concept_id=concept_id,
+                concept_name=f"oncology fixture {concept_id}",
+                domain_id=domain_id,
+                vocabulary_id="SNOMED",
+                concept_class_id="Procedure",
+                standard_concept="S",
+                concept_code=str(concept_id),
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31),
+            )
+            for concept_id, domain_id in (
+                (rt_concept_id, "Procedure"),
+                (surgery_concept_id, "Procedure"),
+                (sact_concept_id, "Drug"),
+            )
         )
         seed.add_all(
             [
