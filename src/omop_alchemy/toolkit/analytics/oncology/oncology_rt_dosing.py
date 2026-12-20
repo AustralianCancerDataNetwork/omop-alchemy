@@ -9,6 +9,7 @@ from math import fsum, isfinite
 from typing import Any, Self
 
 from omop_alchemy.toolkit.core._grouping import group_and_summarize
+from omop_alchemy.toolkit.core.units import RadiationDoseUnitConversionRules
 from omop_alchemy.toolkit.episodes.handling import DoseEvaluability
 
 from .oncology_procedure_occurrence import OncologyProcedure
@@ -244,12 +245,30 @@ class OncologyRTDosingMixin:
         self,
         *,
         comparable_groups: Collection[Hashable] = (),
+        unit_rules: RadiationDoseUnitConversionRules | None = None,
     ) -> list[RTDoseSummary]:
-        """Load linked readings once and total only caller-verified site groups."""
+        """Load linked readings and total only caller-verified site groups.
+
+        Deployments with local dose unit concepts can pass matching conversion
+        rules. The default rules use the cached episode readings.
+        """
+        if unit_rules is None:
+            dose_measurements = self.rt_dose_measurements
+        else:
+            procedure_ids = {
+                procedure.procedure_occurrence_id for procedure in self.rt_procedures
+            }
+            dose_measurements = (
+                read_rt_dose_measurements(
+                    require_session(self), procedure_ids, unit_rules=unit_rules
+                )
+                if procedure_ids
+                else []
+            )
         return summarize_rt_procedures_by(
             self.rt_procedures,
             rt_site_key,
-            dose_measurements=self.rt_dose_measurements,
+            dose_measurements=dose_measurements,
             comparable_groups=comparable_groups,
         )
 
