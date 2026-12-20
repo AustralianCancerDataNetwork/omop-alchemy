@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import ClassVar
 
 import pytest
 
+from omop_alchemy.cdm.model import Measurement
 from omop_alchemy.toolkit.analytics.body_metrics import (
     BodyMetricRules,
     BodySizeMeasurementConcepts,
@@ -11,6 +13,7 @@ from omop_alchemy.toolkit.analytics.body_metrics import (
     WeightTrajectoryMixin,
     WeightTrajectorySummary,
 )
+from omop_alchemy.toolkit.analytics.body_metrics import measurement_series
 from omop_alchemy.toolkit.analytics.oncology import (
     CriticalWeightLossSummary,
     OncologyCriticalWeightLossMixin,
@@ -56,6 +59,40 @@ def test_body_metric_rules_bmi():
 
 def test_body_metric_rules_bsa_mosteller_m2():
     assert BodyMetricRules.bsa_mosteller_m2(70, 170) == pytest.approx(1.818, abs=0.001)
+
+
+def test_weight_trajectory_reads_snomed_and_loinc_measurements(monkeypatch):
+    pytest.importorskip("omop_semantics")
+    monkeypatch.setattr(measurement_series, "object_session", lambda _: None)
+
+    class DetachedEpisode(WeightTrajectoryMixin):
+        events: ClassVar[list[Measurement]] = []
+
+    rules = BodyMetricRules.default()
+    episode = DetachedEpisode()
+    episode.events = [
+        Measurement(
+            measurement_id=measurement_id,
+            measurement_concept_id=concept_id,
+            measurement_date=date(2020, 1, measurement_id),
+            unit_concept_id=unit_id,
+            value_as_number=value,
+        )
+        for measurement_id, (concept_id, unit_id, value) in enumerate(
+            [
+                (4099154, rules.units.kg, 70),
+                (3025315, rules.units.lb, 150),
+                (607590, rules.units.cm, 170),
+                (3036277, rules.units.inch, 67),
+            ],
+            start=1,
+        )
+    ]
+
+    assert [reading.concept_id for reading in episode.weight_readings] == [4099154, 3025315]
+    assert [reading.concept_id for reading in episode.height_readings_cm] == [607590, 3036277]
+    assert episode.latest_weight.value == pytest.approx(68.0388555)
+    assert episode.height_readings_cm[-1].value == pytest.approx(170.18)
 
 
 class WeightTrajectoryStub(WeightTrajectoryMixin):
