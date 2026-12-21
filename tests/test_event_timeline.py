@@ -7,10 +7,20 @@ from datetime import date, datetime
 
 import pytest
 import sqlalchemy as sa
+import sqlalchemy.orm as so
+from sqlalchemy import event
 from sqlalchemy.dialects import sqlite
 
 from omop_alchemy.cdm.base import ModifierFieldConcepts
-from omop_alchemy.cdm.model.clinical import MeasurementView, ObservationView
+from omop_alchemy.cdm.model.clinical import (
+    Condition_Occurrence,
+    Drug_Exposure,
+    Measurement,
+    MeasurementView,
+    Observation,
+    ObservationView,
+    Person,
+)
 from omop_alchemy.toolkit.core.events import ClinicalEventRow
 from omop_alchemy.toolkit.core.timeline import (
     ClinicalEvent,
@@ -153,3 +163,173 @@ def test_explicit_endpoint_overrides_can_disable_inferred_intervals():
     )
     assert overridden.end_date_field == "custom_end_date"
     assert overridden.end_datetime_field == "custom_end_datetime"
+
+
+COHORT = (9001, 9002, 9003)
+CONCEPT_ID = 100
+TYPE_CONCEPT_ID = 1
+
+
+@pytest.fixture
+def cohort_session(session: so.Session):
+    """Person 9001 has a condition and a measurement, 9002 has one event in
+    every table, and 9003 has no events. Nothing is committed."""
+    session.add_all(
+        Person(
+            person_id=person_id,
+            year_of_birth=1980,
+            gender_concept_id=CONCEPT_ID,
+            race_concept_id=CONCEPT_ID,
+            ethnicity_concept_id=CONCEPT_ID,
+        )
+        for person_id in COHORT
+    )
+    session.add_all(
+        [
+            Condition_Occurrence(
+                condition_occurrence_id=9001,
+                person_id=COHORT[0],
+                condition_concept_id=CONCEPT_ID,
+                condition_start_date=date(2020, 3, 1),
+                condition_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+            Measurement(
+                measurement_id=9001,
+                person_id=COHORT[0],
+                measurement_concept_id=CONCEPT_ID,
+                measurement_date=date(2020, 1, 1),
+                measurement_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+            Condition_Occurrence(
+                condition_occurrence_id=9002,
+                person_id=COHORT[1],
+                condition_concept_id=CONCEPT_ID,
+                condition_start_date=date(2020, 4, 1),
+                condition_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+            Measurement(
+                measurement_id=9002,
+                person_id=COHORT[1],
+                measurement_concept_id=CONCEPT_ID,
+                measurement_date=date(2020, 2, 1),
+                measurement_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+            Drug_Exposure(
+                drug_exposure_id=9001,
+                person_id=COHORT[1],
+                drug_concept_id=CONCEPT_ID,
+                drug_exposure_start_date=date(2020, 5, 1),
+                drug_exposure_end_date=date(2020, 5, 2),
+                drug_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+            Observation(
+                observation_id=9001,
+                person_id=COHORT[1],
+                observation_concept_id=CONCEPT_ID,
+                observation_date=date(2020, 6, 1),
+                observation_type_concept_id=TYPE_CONCEPT_ID,
+            ),
+        ]
+    )
+    session.flush()
+    session.expunge_all()
+    yield session
+
+
+def _identities(events) -> list[tuple[str, int]]:
+    return [(type(e).__name__, e.event_id) for e in events]
+
+
+def _count_statements(session: so.Session):
+    statements: list[str] = []
+
+    def capture(_connection, _cursor, statement, *_args):
+        statements.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    return statements, lambda: event.remove(engine, "before_cursor_execute", capture)
+
+
+def test_load_cohort_returns_the_same_events_as_loading_each_person(cohort_session):
+    expected = {
+        person_id: _identities(cohort_session.get(Person_Timeline, person_id).events)
+        for person_id in COHORT
+    }
+    cohort_session.expunge_all()
+
+    timelines = Person_Timeline.load_cohort(cohort_session, COHORT)
+
+    assert {t.person_id: _identities(t.events) for t in timelines} == expected
+    assert len(expected[COHORT[1]]) == 4
+
+
+def test_load_cohort_keeps_request_order_and_skips_missing_and_duplicate_ids(cohort_session):
+    timelines = Person_Timeline.load_cohort(
+        cohort_session, [COHORT[2], 99, COHORT[0], COHORT[2], COHORT[1]]
+    )
+    assert [t.person_id for t in timelines] == [COHORT[2], COHORT[0], COHORT[1]]
+
+
+def test_load_cohort_of_nothing_runs_no_query(cohort_session):
+    statements, stop = _count_statements(cohort_session)
+    try:
+        assert Person_Timeline.load_cohort(cohort_session, []) == []
+    finally:
+        stop()
+    assert statements == []
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_load_cohort_runs_one_query_per_table_whatever_the_size(cohort_session, size):
+    statements, stop = _count_statements(cohort_session)
+    try:
+        timelines = Person_Timeline.load_cohort(cohort_session, COHORT[:size])
+        assert len(statements) == 1 + len(Person_Timeline.EVENT_TABLES)
+        for timeline in timelines:
+            list(timeline.events)
+            list(timeline.timeline)
+    finally:
+        stop()
+    assert len(statements) == 1 + len(Person_Timeline.EVENT_TABLES)
+
+
+def test_loaded_timeline_is_ordered_by_event_start(cohort_session):
+    timeline = {t.person_id: t for t in Person_Timeline.load_cohort(cohort_session, COHORT)}[
+        COHORT[1]
+    ]
+    starts = [e.event_time.start for e in timeline.timeline]
+    assert starts == sorted(starts)
+    assert len(starts) == 4
+
+
+def test_load_events_fills_people_already_in_hand_with_one_query_per_table(cohort_session):
+    people = [cohort_session.get(Person_Timeline, person_id) for person_id in COHORT]
+    expected = {t.person_id: _identities(t.events) for t in people}
+    cohort_session.expire_all()
+
+    statements, stop = _count_statements(cohort_session)
+    try:
+        filled = Person_Timeline.load_events(cohort_session, [*people, people[0]])
+        queries = len(statements)
+        loaded = [_identities(t.events) for t in filled]
+        queries_after_reading = len(statements)
+    finally:
+        stop()
+    assert queries == len(Person_Timeline.EVENT_TABLES)
+    assert queries_after_reading == queries
+    assert loaded == [expected[person_id] for person_id in COHORT]
+
+
+def test_load_events_of_nobody_runs_no_query(cohort_session):
+    statements, stop = _count_statements(cohort_session)
+    try:
+        assert Person_Timeline.load_events(cohort_session, []) == []
+    finally:
+        stop()
+    assert statements == []
+
+
+def test_load_events_rejects_a_transient_timeline(cohort_session):
+    with pytest.raises(ValueError, match="persistent"):
+        Person_Timeline.load_events(cohort_session, [Person_Timeline(person_id=1)])

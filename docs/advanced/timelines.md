@@ -82,6 +82,15 @@ with Session(engine) as session:
         print(event.to_dict())
 ```
 
+To build the timelines of a whole cohort, use `Person_Timeline.load_cohort()`. It runs one query for the people and one per event table, however many people there are, and keeps each person's events so `.events` and `.timeline` run no further queries. If you already hold the `Person_Timeline` objects, `Person_Timeline.load_events(session, timelines)` fills them with one query per event table. `load_cohort()` calls it, so both load events the same way.
+
+```python
+timelines = Person_Timeline.load_cohort(session, person_ids)
+for person in timelines:
+    for event in person.timeline:
+        ...
+```
+
 Serialized timeline events include `event_id`, `event_source_table`, `event_field_concept_id` and `event_concept_id`. Direct `EventMapping` construction requires `event_id_field`, `event_source_table` and `event_field_concept_id`; `EventMapping.from_model()` derives these fields from model metadata.
 
 ---

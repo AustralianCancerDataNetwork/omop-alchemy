@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from types import EllipsisType
@@ -7,8 +7,8 @@ from typing import Any, Literal, Protocol, Unpack, cast
 
 from oa_configurator import Role
 from orm_loader.tables.typing import ToDictKwargs
-from sqlalchemy import select
-from sqlalchemy.orm import object_session
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session, object_session
 
 from omop_alchemy.cdm.model.clinical import (
     Condition_Occurrence,
@@ -18,6 +18,7 @@ from omop_alchemy.cdm.model.clinical import (
     Person,
 )
 from omop_alchemy.cdm.model.clinical.event_metadata import clinical_event_model_spec
+from omop_alchemy.statements import in_values
 from omop_alchemy.toolkit.core.events import ClinicalEventRow
 
 TemporalKind = Literal["point", "interval"]
@@ -365,15 +366,100 @@ class Observation_Event(ClinicalEvent, Observation):
 
 
 class Person_Timeline(Person):
+    __allow_unmapped__ = True
+
     EVENT_TABLES = (
         Measurement_Event,
         Condition_Event,
         Drug_Exposure_Event,
         Observation_Event,
     )
+    _loaded_events: list[ClinicalEvent] | None = None
+
+    @classmethod
+    def load_cohort(cls, session: Session, person_ids: Iterable[int]) -> list["Person_Timeline"]:
+        """Load the timelines of many people with their events in one pass.
+
+        Runs one query for the people, then :meth:`load_events` for their
+        events: one query per event table, however many people are requested.
+
+        Parameters
+        ----------
+        session : sqlalchemy.orm.Session
+            Session to load through.
+        person_ids : collections.abc.Iterable[int]
+            People to load. Duplicates are ignored and ids without a person
+            row are skipped.
+
+        Returns
+        -------
+        list[Person_Timeline]
+            One timeline per found person, in the order of ``person_ids``.
+        """
+        ids = list(dict.fromkeys(person_ids))
+        if not ids:
+            return []
+
+        found = session.execute(select(cls).where(in_values(cls.person_id, ids))).scalars()
+        people = {person.person_id: person for person in found}
+        return cls.load_events(session, [people[i] for i in ids if i in people])
+
+    @classmethod
+    def load_events(
+        cls, session: Session, timelines: Iterable["Person_Timeline"]
+    ) -> list["Person_Timeline"]:
+        """Load the events of timelines already in hand, one query per event table.
+
+        The timelines keep their events, so ``events`` and ``timeline`` run no
+        further queries.
+
+        Parameters
+        ----------
+        session : sqlalchemy.orm.Session
+            Session to load the events through.
+        timelines : collections.abc.Iterable[Person_Timeline]
+            Persistent timelines to fill. A person given more than once is
+            filled once. Expired timelines are not refreshed.
+
+        Returns
+        -------
+        list[Person_Timeline]
+            The distinct timelines, in the order given.
+
+        Raises
+        ------
+        ValueError
+            If a timeline has no database identity yet.
+        """
+        people: dict[int, Person_Timeline] = {}
+        for timeline in timelines:
+            identity = inspect(timeline).identity
+            if identity is None:
+                raise ValueError("load_events needs timelines that are persistent in a session")
+            people.setdefault(identity[0], timeline)
+        if not people:
+            return []
+
+        loaded: dict[int, list[ClinicalEvent]] = {person_id: [] for person_id in people}
+        for EventCls in cls.EVENT_TABLES:
+            stmt = select(EventCls).where(in_values(EventCls.person_id, loaded))
+            for event in session.execute(stmt).scalars():
+                loaded[event.person_id].append(event)
+
+        for person_id, events in loaded.items():
+            people[person_id]._loaded_events = events
+        return list(people.values())
 
     @property
     def events(self) -> list[ClinicalEvent]:
+        """Events of every table in ``EVENT_TABLES``, grouped by table.
+
+        Read from the session on each access, unless the timeline came from
+        :meth:`load_cohort` or :meth:`load_events`, which keep the events they loaded.
+        """
+        if self._loaded_events is not None:
+            return list(self._loaded_events)
+
         session = object_session(self)
         if session is None:
             return []
