@@ -191,5 +191,5 @@ On other backends `fulltext_vector_column()` raises `FeatureNotSupportedError`, 
 
 - treat the sidecar columns as **derived search state**, not source-of-truth data
 - if you bulk-load new vocabulary rows, rerun `omop-alchemy fulltext populate`
-- if you use `reconcile-schema`, the sidecar columns and indexes are intentional database additions outside the core OMOP schema
+- `reconcile-schema` reports installed sidecar columns and indexes as `optional`, which is informational and not drift. A column without its index, or an index without its column, is reported as a `warning`; rerun `omop-alchemy fulltext install`
 - GIN indexes can be expensive to build on large vocabularies, so plan that as a real maintenance operation rather than a trivial toggle
