@@ -12,7 +12,7 @@ from omop_alchemy.cdm.base import (
     omop_table_options,
     role_fk,
 )
-from omop_alchemy.cdm.model.flags import BooleanFlag, normalised_flag, normalised_flag_expr
+from omop_alchemy.cdm.model.flags import BooleanFlag, flag_equals_expr, normalised_flag
 
 
 @cdm_table
@@ -48,10 +48,7 @@ class Relationship(Base, ReferenceTable, CDMTableBase):
 
     @classmethod
     def is_hierarchical_relationship_expr(cls) -> sa.SQLColumnExpression[bool]:
-        return sa.func.coalesce(
-            normalised_flag_expr(cls.is_hierarchical) == BooleanFlag.TRUE.value,
-            sa.false(),
-        )
+        return flag_equals_expr(cls.is_hierarchical, BooleanFlag.TRUE)
 
     @property
     def is_ancestry_defining(self) -> bool:
@@ -59,7 +56,4 @@ class Relationship(Base, ReferenceTable, CDMTableBase):
 
     @classmethod
     def is_ancestry_defining_expr(cls) -> sa.SQLColumnExpression[bool]:
-        return sa.func.coalesce(
-            normalised_flag_expr(cls.defines_ancestry) == BooleanFlag.TRUE.value,
-            sa.false(),
-        )
+        return flag_equals_expr(cls.defines_ancestry, BooleanFlag.TRUE)

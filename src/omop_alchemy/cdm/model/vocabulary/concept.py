@@ -30,8 +30,8 @@ from omop_alchemy.cdm.base import (
 from omop_alchemy.cdm.model.flags import (
     InvalidReasonMixin,
     StandardConceptFlag,
+    flag_equals_expr,
     normalised_flag,
-    normalised_flag_expr,
 )
 
 
@@ -78,18 +78,10 @@ class Concept(ReferenceTable, CDMTableBase, InvalidReasonMixin, Base):
     def is_standard_expr(cls) -> sa.SQLColumnExpression[bool]:
         """SQL-side counterpart to :attr:`is_standard`.
 
-        Note that we use this somewhat goofy expression here and in similarly
-        constructed flag-derived filters so that we can ensure that this never
-        evaluates to NULL, which is important for filtering in queries, being
-        able to robustly `or_` it with other expressions, query negation etc.
-
-        The `coalesce` ensures that if the `standard_concept` is NULL, it will
-        return `False` instead of NULL.
+        Never evaluates to NULL, so it can be negated or combined with ``or_``
+        safely.
         """
-        return sa.func.coalesce(
-            normalised_flag_expr(cls.standard_concept) == StandardConceptFlag.STANDARD.value,
-            sa.false(),
-        )
+        return flag_equals_expr(cls.standard_concept, StandardConceptFlag.STANDARD)
 
     @property
     def is_classification(self) -> bool:
@@ -100,10 +92,7 @@ class Concept(ReferenceTable, CDMTableBase, InvalidReasonMixin, Base):
     @classmethod
     def is_classification_expr(cls) -> sa.SQLColumnExpression[bool]:
         """SQL-side counterpart to :attr:`is_classification`."""
-        return sa.func.coalesce(
-            normalised_flag_expr(cls.standard_concept) == StandardConceptFlag.CLASSIFICATION.value,
-            sa.false(),
-        )
+        return flag_equals_expr(cls.standard_concept, StandardConceptFlag.CLASSIFICATION)
 
 
 class ConceptContext(ReferenceContext):

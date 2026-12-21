@@ -73,16 +73,14 @@ class TestConceptFilterApply:
         result = ConceptFilter(require_standard=True).apply(query)
 
         compiled = str(result).lower()
-        assert "nullif" in compiled
         assert "trim" in compiled
-        assert "coalesce" in compiled
+        assert "is true" in compiled
 
     def test_require_active_adds_clause(self):
         query = sa.select(Concept.concept_id)
         result = ConceptFilter(require_active=True).apply(query)
 
         compiled = str(result).lower()
-        assert "nullif" in compiled
         assert "trim" in compiled
         assert "is null" in compiled
 
@@ -306,7 +304,7 @@ class TestPredicateComplement:
     because the failure is invisible in a plain WHERE clause.
     """
 
-    FLAGS = ("S", "C", None, "", "   ", "X")
+    FLAGS = ("S", "C", " S ", " C ", None, "", "   ", "X")
 
     def _seed_all_flags(self, session, base):
         for offset, flag in enumerate(self.FLAGS, start=1):
@@ -361,6 +359,30 @@ class TestPredicateComplement:
         assert concept.is_standard is bool(row.sql_standard)
         assert concept.is_classification is bool(row.sql_classification)
 
+    @pytest.mark.parametrize("flag", (None, "", "   ", "D", "U", " D ", "X"))
+    def test_is_valid_python_and_sql_agree(self, session, flag):
+        concept_id = 944000 + abs(hash(str(flag))) % 900
+        _seed_flagged_concept(session, concept_id, invalid_reason=flag)
+
+        sql_valid = session.scalar(
+            sa.select(Concept.is_valid_expr()).where(Concept.concept_id == concept_id)
+        )
+        assert session.get(Concept, concept_id).is_valid is bool(sql_valid)
+
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            Concept.is_valid_expr,
+            Concept.is_standard_expr,
+            Concept.is_classification_expr,
+            Relationship.is_hierarchical_relationship_expr,
+            Relationship.is_ancestry_defining_expr,
+        ],
+    )
+    def test_predicates_avoid_nullif(self, expr):
+        """``nullif(trim(col), '')`` has no planner statistics on PostgreSQL."""
+        assert "nullif" not in str(expr()).lower()
+
 
 class TestRelationshipFlagPredicates:
     """``relationship.is_hierarchical`` / ``defines_ancestry`` hold '1'/'0' as
@@ -410,7 +432,7 @@ class TestRelationshipFlagPredicates:
             compiled = str(expr.compile(compile_kwargs={"literal_binds": True}))
             assert "'1'" in compiled
             assert "'0'" not in compiled
-            assert "coalesce" in compiled.lower()
+            assert "is true" in compiled.lower()
 
     def test_defines_ancestry_expr_discriminates_in_sql(self, session):
         """Fixtures carry one ancestry-defining and one non-defining relationship."""
