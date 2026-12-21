@@ -18,6 +18,7 @@ import sqlalchemy.orm as so
 from omop_alchemy.cdm.model.vocabulary import Concept, Concept_Ancestor
 from omop_alchemy.cdm.query import ConceptFilter
 from omop_alchemy.cross_database import filter_by_keys
+from omop_alchemy.statements import in_values
 
 
 def _normalise_concept_ids(values: Iterable[int]) -> tuple[int, ...]:
@@ -84,7 +85,7 @@ def descendant_concept_select(
     """Select each descendant ID once for the supplied ancestors."""
     statement = (
         sa.select(Concept_Ancestor.descendant_concept_id)
-        .where(Concept_Ancestor.ancestor_concept_id.in_(tuple(ancestor_ids)))
+        .where(in_values(Concept_Ancestor.ancestor_concept_id, ancestor_ids))
         .distinct()
     )
     if not require_standard:
@@ -150,7 +151,7 @@ def _concept_set_side(
     if exact_ids:
         # Exact IDs are explicit configuration and intentionally bypass the
         # descendant standardness filter; validation belongs at the config edge.
-        clauses.append(column.in_(exact_ids))
+        clauses.append(in_values(column, exact_ids))
     return sa.or_(*clauses) if clauses else sa.false()
 
 
