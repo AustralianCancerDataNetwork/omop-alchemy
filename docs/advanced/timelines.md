@@ -63,7 +63,7 @@ Four CDM tables are pre-wired with `EventMapping`s:
 
 ## `Person_Timeline`
 
-Extends the `Person` ORM class with `.events` and `.timeline` properties. Requires an active SQLAlchemy session (i.e. the object must have been loaded from a session, not constructed in memory).
+Extends the `Person` ORM class with `.events` and `.timeline` properties. `to_dict()` adds a `timeline` key holding each event's `to_dict()` in timeline order, and `to_json()` serialises it. Requires an active SQLAlchemy session (i.e. the object must have been loaded from a session, not constructed in memory).
 
 ::: omop_alchemy.toolkit.core.timeline.event_timeline.Person_Timeline
 
