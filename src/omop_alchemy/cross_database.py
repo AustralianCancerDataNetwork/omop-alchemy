@@ -58,6 +58,49 @@ class CDMSession(so.Session):
         self._primary = primary
         self._vocab = vocab
 
+    @staticmethod
+    def _with_clause(statement: Any, bind_arguments: Any) -> dict[str, Any]:
+        """Bind arguments naming *statement* as the clause to route by.
+
+        SQLAlchemy passes no clause to ``get_bind`` for an ORM-enabled compound
+        select, so the statement is supplied here. Arguments the caller passes
+        take precedence.
+        """
+        return {"clause": statement, **(bind_arguments or {})}
+
+    def execute(
+        self, statement: Any, params: Any = None, *, bind_arguments: Any = None, **kw: Any
+    ) -> Any:
+        """Execute *statement*, routing it by its own schema tags."""
+        return super().execute(
+            statement,
+            params,
+            bind_arguments=self._with_clause(statement, bind_arguments),
+            **kw,
+        )
+
+    def scalar(
+        self, statement: Any, params: Any = None, *, bind_arguments: Any = None, **kw: Any
+    ) -> Any:
+        """Execute *statement* and return its first column, routed like :meth:`execute`."""
+        return super().scalar(
+            statement,
+            params,
+            bind_arguments=self._with_clause(statement, bind_arguments),
+            **kw,
+        )
+
+    def scalars(
+        self, statement: Any, params: Any = None, *, bind_arguments: Any = None, **kw: Any
+    ) -> Any:
+        """Execute *statement* and return a scalar result, routed like :meth:`execute`."""
+        return super().scalars(
+            statement,
+            params,
+            bind_arguments=self._with_clause(statement, bind_arguments),
+            **kw,
+        )
+
     def get_bind(
         self,
         mapper: Any = None,
