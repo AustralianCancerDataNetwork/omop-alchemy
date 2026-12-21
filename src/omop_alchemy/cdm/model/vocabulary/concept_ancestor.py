@@ -20,6 +20,8 @@ class Concept_Ancestor(Base, ReferenceTable, CDMTableBase):
         {"schema": Role.VOCAB.value},
         omop_index(__tablename__, "ancestor_concept_id", cluster=True),
         omop_index(__tablename__, "descendant_concept_id"),
+        omop_index(__tablename__, "ancestor_concept_id", "min_levels_of_separation"),
+        omop_index(__tablename__, "descendant_concept_id", "min_levels_of_separation"),
     )
     ancestor_concept_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.VOCAB, "concept.concept_id")), primary_key=True
