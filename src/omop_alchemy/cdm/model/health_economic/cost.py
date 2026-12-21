@@ -22,7 +22,7 @@ class Cost(CDMTableBase, Base):
         omop_index(__tablename__, "cost_type_concept_id"),
     )
 
-    cost_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    cost_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     cost_event_id: so.Mapped[int] = so.mapped_column(nullable=False)
     cost_domain_id: so.Mapped[str] = so.mapped_column(sa.String(20), nullable=False)
     cost_type_concept_id: so.Mapped[int] = required_concept_fk()

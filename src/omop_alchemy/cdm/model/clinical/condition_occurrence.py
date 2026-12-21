@@ -43,7 +43,9 @@ class Condition_Occurrence(
         omop_index(__tablename__, "condition_concept_id"),
         omop_index(__tablename__, "visit_occurrence_id"),
     )
-    condition_occurrence_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    condition_occurrence_id: so.Mapped[int] = so.mapped_column(
+        primary_key=True, autoincrement=False
+    )
     condition_concept_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.VOCAB, "concept.concept_id")), nullable=False
     )

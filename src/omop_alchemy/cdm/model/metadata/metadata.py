@@ -24,7 +24,7 @@ class Metadata(CDMTableBase, Base, ValueMixin):
         omop_index(__tablename__, "metadata_type_concept_id"),
     )
 
-    metadata_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    metadata_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     metadata_concept_id: so.Mapped[int] = required_concept_fk()
     metadata_type_concept_id: so.Mapped[int] = required_concept_fk()
     name: so.Mapped[str] = so.mapped_column(sa.String(250), nullable=False)

@@ -42,7 +42,7 @@ class Observation(Base, CDMTableBase, ValueMixin, ModifierSourceMixin):
         omop_index(__tablename__, "obs_event_field_concept_id"),
     )
 
-    observation_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    observation_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )

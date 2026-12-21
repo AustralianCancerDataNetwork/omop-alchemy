@@ -26,7 +26,7 @@ class Visit_Detail(CDMTableBase, Base):
         omop_index(__tablename__, "visit_occurrence_id"),
     )
 
-    visit_detail_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    visit_detail_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )

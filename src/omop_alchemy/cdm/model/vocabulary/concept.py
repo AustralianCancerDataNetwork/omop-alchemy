@@ -53,7 +53,7 @@ class Concept(ReferenceTable, CDMTableBase, InvalidReasonMixin, Base):
         ),
         omop_table_options(cluster_on=omop_primary_key_index_name("concept")),
     )
-    concept_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    concept_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     concept_name: so.Mapped[str] = so.mapped_column(sa.String(255), nullable=False)
     domain_id: so.Mapped[str] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.VOCAB, "domain.domain_id")), nullable=False

@@ -24,7 +24,7 @@ class Condition_Era(CDMTableBase, Base):
         omop_index(__tablename__, "condition_concept_id"),
     )
 
-    condition_era_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    condition_era_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )

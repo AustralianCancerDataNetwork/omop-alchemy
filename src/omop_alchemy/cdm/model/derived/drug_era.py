@@ -24,7 +24,7 @@ class Drug_Era(CDMTableBase, Base):
         omop_index(__tablename__, "drug_concept_id"),
     )
 
-    drug_era_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    drug_era_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     person_id: so.Mapped[int] = so.mapped_column(
         sa.ForeignKey(role_fk(Role.PRIMARY, "person.person_id")), nullable=False
     )

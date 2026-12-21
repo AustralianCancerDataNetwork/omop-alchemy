@@ -25,7 +25,7 @@ class Care_Site(CDMTableBase, Base):
         omop_table_options(cluster_on=omop_primary_key_index_name("care_site")),
     )
 
-    care_site_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    care_site_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
     care_site_name: so.Mapped[str | None] = so.mapped_column(sa.String(255), nullable=True)
     place_of_service_concept_id: so.Mapped[int | None] = optional_concept_fk()
     location_id: so.Mapped[int | None] = so.mapped_column(

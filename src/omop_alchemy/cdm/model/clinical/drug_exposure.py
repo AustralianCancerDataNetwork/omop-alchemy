@@ -44,7 +44,7 @@ class Drug_Exposure(
         omop_index(__tablename__, "visit_occurrence_id"),
     )
 
-    drug_exposure_id: so.Mapped[int] = so.mapped_column(primary_key=True)
+    drug_exposure_id: so.Mapped[int] = so.mapped_column(primary_key=True, autoincrement=False)
 
     drug_exposure_start_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)
     drug_exposure_end_date: so.Mapped[date] = so.mapped_column(sa.Date, nullable=False)
