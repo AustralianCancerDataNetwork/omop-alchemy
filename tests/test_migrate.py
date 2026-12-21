@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -23,8 +24,10 @@ from oa_configurator import (
 )
 from oa_configurator.migrations import (
     HEAD,
+    MigrationError,
     current_revision,
     head_revision,
+    stamp,
     upgrade_or_stamp,
     validate_chain,
 )
@@ -110,7 +113,7 @@ def cli_database(fresh_resolved: ResolvedCDMDatabase, monkeypatch: pytest.Monkey
 
 def test_revisions_form_one_sequential_chain():
     validate_chain(SPEC)
-    assert head_revision(SPEC) == "0001"
+    assert head_revision(SPEC) == "0002"
 
 
 def test_reader_leaves_a_new_database_unversioned(fresh_resolved):
@@ -403,6 +406,86 @@ def test_created_split_database_is_recorded_on_both_databases(tmp_path):
     create_cdm_database(resolved)
     with cdm_engines(resolved) as (primary, vocab):
         assert primary is not vocab
-        assert revisions(primary) == revisions(vocab) == {"0001"}
+        assert revisions(primary) == revisions(vocab) == {head_revision(SPEC)}
         assert "person" in sa.inspect(primary).get_table_names()
         assert "concept" in sa.inspect(vocab).get_table_names()
+
+
+def with_dated_columns(resolved: ResolvedCDMDatabase, engine: sa.Engine) -> str:
+    """Give ``source_to_concept_map`` the columns it had at revision 0001 and record 0001.
+
+    Returns
+    -------
+    str
+        The qualified table name.
+    """
+    create_db(resolved, Base.metadata)
+    stcm = "source_to_concept_map"
+    with engine.begin() as connection:
+        table = qualified(
+            connection, stcm, physical_schema=physical_schema_of(connection, schema_tag=Role.VOCAB)
+        )
+        for column in ("start_date", "start_datetime", "end_date", "end_datetime"):
+            connection.execute(sa.text(f"ALTER TABLE {table} ADD COLUMN {column} DATE"))
+    for spec_at_schema in SPEC.at_each_schema(engine):
+        stamp(spec_at_schema, engine, "0001")
+    return table
+
+
+def stcm_state(engine: sa.Engine) -> tuple[set[str], set[str | None]]:
+    inspector = sa.inspect(engine)
+    schema = physical_schema_of(engine, schema_tag=Role.VOCAB)
+    return (
+        {
+            column["name"]
+            for column in inspector.get_columns("source_to_concept_map", schema=schema)
+        },
+        {index["name"] for index in inspector.get_indexes("source_to_concept_map", schema=schema)},
+    )
+
+
+def test_revision_0002_removes_the_columns_beyond_the_specification(fresh_resolved):
+    with cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _):
+        with_dated_columns(fresh_resolved, primary)
+        _, indexes = stcm_state(primary)
+
+        upgrade_or_stamp(SPEC, primary)
+
+        columns, remaining = stcm_state(primary)
+        assert columns.isdisjoint({"start_date", "start_datetime", "end_date", "end_datetime"})
+        assert remaining == indexes
+        assert revisions(primary) == {"0002"}
+
+
+@pytest.mark.duckdb
+@pytest.mark.db_dialect
+def test_revision_0002_recreates_the_indexes_duckdb_drops(fresh_duckdb_resolved):
+    with cdm_engines(fresh_duckdb_resolved, enforce_revision=False) as (primary, _):
+        with_dated_columns(fresh_duckdb_resolved, primary)
+        _, indexes = stcm_state(primary)
+        assert indexes
+
+        upgrade_or_stamp(SPEC, primary)
+
+        columns, remaining = stcm_state(primary)
+        assert "start_date" not in columns
+        assert remaining == indexes
+
+
+def test_revision_0002_refuses_to_discard_values(fresh_resolved):
+    with cdm_engines(fresh_resolved, enforce_revision=False) as (primary, _):
+        table = with_dated_columns(fresh_resolved, primary)
+        database = primary.url.database
+        assert database is not None
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute(
+                f"INSERT INTO {table} (source_code, source_concept_id, source_vocabulary_id,"
+                " target_concept_id, target_vocabulary_id, valid_start_date, valid_end_date,"
+                " end_date) VALUES ('a', 0, 'v', 1, 'v', '2020-01-01', '2099-12-31', '2021-01-01')"
+            )
+
+        with pytest.raises(MigrationError, match="1 rows of source_to_concept_map"):
+            upgrade_or_stamp(SPEC, primary)
+
+        assert "end_date" in stcm_state(primary)[0]
+        assert revisions(primary) == {"0001"}
