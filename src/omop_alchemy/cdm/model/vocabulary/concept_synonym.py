@@ -5,6 +5,7 @@ from orm_loader.helpers import Base
 
 from omop_alchemy.cdm.base import (
     CDMTableBase,
+    IndexTier,
     ReferenceTable,
     cdm_table,
     merge_table_args,
@@ -25,6 +26,17 @@ class Concept_Synonym(Base, ReferenceTable, CDMTableBase):
             __tablename__,
             sa.func.lower(sa.column("concept_synonym_name")),
             name="ix_concept_synonym_concept_synonym_name_lower",
+        ),
+        omop_index(
+            __tablename__,
+            "concept_synonym_name",
+            name="ix_concept_synonym_concept_synonym_name_substring",
+            tier=IndexTier.OPTIONAL,
+            purpose="Prefix and substring search on concept synonyms with ILIKE.",
+            dialects=("postgresql",),
+            extension="pg_trgm",
+            postgresql_using="gin",
+            postgresql_ops={"concept_synonym_name": "gin_trgm_ops"},
         ),
     )
     concept_id: so.Mapped[int] = so.mapped_column(

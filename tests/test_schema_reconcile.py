@@ -310,7 +310,9 @@ def test_reconcile_schema_with_resolved_qualifies_each_table_to_its_own_role_sch
             issues = [
                 issue
                 for issue in report.issues
-                if issue.table_name == table_name and issue.component in checked_components
+                if issue.table_name == table_name
+                and issue.component in checked_components
+                and is_blocking_issue(issue)
             ]
             assert issues == [], (table_name, issues)
 
