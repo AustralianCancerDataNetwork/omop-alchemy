@@ -9,7 +9,6 @@ from orm_loader.registry import ValidationIssue
 
 from omop_alchemy.cdm.base import (
     CDMTableBase,
-    DatedEvent,
     ReferenceTable,
     cdm_table,
     merge_table_args,
@@ -21,7 +20,6 @@ from omop_alchemy.cdm.model.flags import InvalidReasonMixin
 
 @cdm_table
 class Source_To_Concept_Map(
-    DatedEvent,
     CDMTableBase,
     ReferenceTable,
     InvalidReasonMixin,
