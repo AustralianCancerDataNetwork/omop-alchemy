@@ -111,7 +111,7 @@ class WeightTrajectoryMixin:
         rules = self.body_metric_rules()
         return resolve_measurement_series(
             self,
-            (rules.weight_concept_id,),
+            (rules.weight_concept_id, *rules.measurements.additional_weight_ids),
             exclude_modifiers=self._exclude_modifier_measurements,
         )
 
@@ -120,7 +120,7 @@ class WeightTrajectoryMixin:
         rules = self.body_metric_rules()
         return resolve_person_measurement_series(
             self,
-            (rules.height_concept_id,),
+            (rules.height_concept_id, *rules.measurements.additional_height_ids),
             exclude_modifiers=self._exclude_modifier_measurements,
         )
 
