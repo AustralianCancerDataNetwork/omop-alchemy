@@ -102,7 +102,7 @@ def ancestry_page(
     max_levels: int | None = None,
     concept_filter: ConceptFilter | None = None,
     include_self: bool = False,
-) -> Page[tuple[int, int, int, int]]:
+) -> Page[sa.Row[tuple[int, int, int, int]]]:
     """Return one page of the stored ancestors or descendants of a concept, with the total.
 
     The scope is applied in SQL before paging, so the total and the pages count only
