@@ -26,7 +26,7 @@ Concept groups answer the complementary question: whether a known concept belong
 
 Domain packages can declare module-level governed groups with `SemanticUnitRef(value_set, unit)`. The reference loads the optional `omop-semantics` runtime only when its parent, excluded-parent, or exact IDs are read. It always exposes a complete governed unit; narrower group definitions belong in `omop-semantics`, not in consumer-side adapters.
 
-Configuration-driven concept sets use `RuntimeConceptSetSpec`. It records exact and ancestral inclusions and exclusions without touching the database; see [Runtime concept sets](query-contracts.md#runtime-concept-sets) for the set semantics and current execution boundary.
+Concept sets supplied at runtime, such as from configuration or an ATLAS expression, are lists of `ConceptSetItem`; see [Concept sets](query-contracts.md#concept-sets) for how their members are resolved. A governed group resolves its anchors by the same rule.
 
 ## Resolve concepts to standard concepts
 

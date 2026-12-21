@@ -22,7 +22,7 @@ from omop_alchemy.cdm.model.clinical import Condition_Occurrence, Person
 from omop_alchemy.cdm.model.clinical.condition_occurrence import Condition_OccurrenceView
 from omop_alchemy.cdm.model.vocabulary import Concept
 from omop_alchemy.cross_database import cdm_sessionmaker, filter_by_keys
-from omop_alchemy.toolkit.core.concepts import RuntimeConceptSetSpec, runtime_concept_predicate
+from omop_alchemy.toolkit.core.concepts import ConceptSetItem, concept_set_membership
 
 from .conftest import SplitCDM, table_of
 
@@ -224,19 +224,19 @@ def test_concept_validation_reports_violations_across_databases(pg_split: SplitC
 
 def test_concept_set_membership_across_databases_needs_the_session(pg_split: SplitCDM):
     _seed_conditions(pg_split, 2, concept_ids=(CONDITION_CONCEPT_ID, MISSING_CONCEPT_ID))
-    spec = RuntimeConceptSetSpec(include_ancestor_ids=(CONDITION_CONCEPT_ID,))
+    items = [ConceptSetItem(CONDITION_CONCEPT_ID, include_descendants=True)]
     column = Condition_Occurrence.condition_concept_id
     sessions = cdm_sessionmaker(pg_split.resolved, primary=pg_split.primary, vocab=pg_split.vocab)
     with sessions() as session:
         ids = session.scalars(
             sa.select(Condition_Occurrence.condition_occurrence_id).where(
-                runtime_concept_predicate(column, spec, session=session)
+                concept_set_membership(column, items, session=session)
             )
         ).all()
         assert ids == [1]
         with pytest.raises(CrossDatabaseStatementError):
             session.execute(
                 sa.select(Condition_Occurrence.condition_occurrence_id).where(
-                    runtime_concept_predicate(column, spec)
+                    concept_set_membership(column, items)
                 )
             )

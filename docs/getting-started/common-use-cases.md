@@ -115,7 +115,7 @@ In practice:
 ### Limits
 
 - To filter one side by the other, use `filter_by_keys()`.
-- Concept-set expressions on a clinical column (`expression_for()`, `runtime_concept_predicate()`) need `session=` to work across the two databases.
+- Concept-set expressions on a clinical column (`expression_for()`, `concept_set_membership()`) need `session=` to work across the two databases.
 - A query joining tables from both databases raises `CrossDatabaseStatementError`. So does a statement sent to an engine that does not host its table.
 - On a split deployment, raw `text()` SQL without a schema-tagged table is refused because the session cannot choose an engine. Use the primary or vocab engine directly for raw SQL. On a colocated deployment, the session uses the shared engine.
 - No transaction covers both databases.

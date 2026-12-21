@@ -107,13 +107,13 @@ from .relationships import (
     StandardConceptMappingSpec,
     standard_concept_mapping_select,
 )
-from .runtime import (
-    RuntimeConceptSetSpec,
-    descendant_concept_select,
-    descendant_membership,
-    runtime_concept_predicate,
-)
 from .semantics import ConceptGroupAnchors, SemanticUnitRef
+from .sets import (
+    ConceptSetItem,
+    concept_set_membership,
+    concept_set_page,
+    concept_set_select,
+)
 
 __all__ = [
     "DEFAULT_MAX_CACHE_BYTES",
@@ -127,11 +127,11 @@ __all__ = [
     "ConceptGroupSpec",
     "ConceptResolver",
     "ConceptResolverRegistry",
+    "ConceptSetItem",
     "LookupIndex",
     "LookupSpec",
     "OMOPConceptSource",
     "ResolvedConceptGroup",
-    "RuntimeConceptSetSpec",
     "SemanticUnitRef",
     "StandardConceptMappingColumn",
     "StandardConceptMappingSpec",
@@ -142,13 +142,13 @@ __all__ = [
     "compose_normalizers",
     "concept_group_cache_stats",
     "concept_group_registry",
-    "descendant_concept_select",
-    "descendant_membership",
+    "concept_set_membership",
+    "concept_set_page",
+    "concept_set_select",
     "make_concept_resolver",
     "make_stage",
     "normalize_default",
     "resolve_concept_group",
-    "runtime_concept_predicate",
     "site_to_NOS",
     "standard_concept_mapping_select",
     "strip_uicc",

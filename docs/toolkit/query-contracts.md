@@ -346,64 +346,36 @@ Observation 24 is after the anchor and is therefore excluded. Observations 22 an
 
 Add `episode_id` or another field to `partition_by` when selection must occur separately within those groups. The partition is part of the clinical meaning of the result, not merely an optimisation detail.
 
-## Runtime concept sets
+## Concept sets
 
-Applications often receive concept selection as configuration rather than as a compile-time governed unit. `RuntimeConceptSetSpec` records four inputs: exact concepts and descendants to include, and exact concepts and descendants to exclude.
-
-```python
-from omop_alchemy.toolkit.core.concepts import RuntimeConceptSetSpec
-
-concepts = RuntimeConceptSetSpec(
-    include_ancestor_ids=(100,),
-    include_exact_ids=(900,),
-    exclude_ancestor_ids=(400,),
-    exclude_exact_ids=(901,),
-    require_standard=True,
-    include_classification=False,
-)
-```
-
-The intended set is:
+A concept set is a list of `ConceptSetItem`s, as in an ATLAS concept set expression. Each item names a concept and whether it includes descendants, is excluded, and includes mapped concepts. Its members are:
 
 ```text
-(descendants of 100 OR exact concept 900)
-AND NOT (descendants of 400 OR exact concept 901)
+(expanded(included items) - expanded(excluded items)) | listed
 ```
 
-Exclusion wins when a concept is reached from both sides. With no inclusion, the set matches nothing. IDs are sorted and deduplicated when the specification is created.
-
-`require_standard` and `include_classification` apply while expanding ancestor descendants. Exact IDs are explicit configuration and are not removed if the deployed vocabulary is temporarily out of step with the configuration source, including after a concept has been de-standardised. The specification does not decide whether an exact numeric ID is present, active, standard, or classification in a particular vocabulary; validate and report those expectations at the configuration boundary without changing membership silently.
-
-`runtime_concept_predicate()` translates the specification into database-side `concept_ancestor` and `concept` predicates:
+An item expands to its concept, its stored descendants when it includes descendants, and the concepts with a valid `Maps to` to any of those when it includes mapped. `listed` holds the concept of each included item without descendants, so an exclusion never removes a listed concept. ATLAS resolves `(expanded(included items) | listed) - expanded(excluded items)` instead, where an exclusion also removes a listed concept. Every member is read from `concept`, so a listed non-standard concept is a member, and a concept ID with no `concept` row is not.
 
 ```python
-from sqlalchemy import select
+from omop_alchemy.cdm.query import ConceptFilter
+from omop_alchemy.toolkit.core.concepts import ConceptSetItem, concept_set_membership
 
-from omop_alchemy.cdm.model import Procedure_Occurrence
-from omop_alchemy.toolkit.core.concepts import runtime_concept_predicate
+items = [
+    ConceptSetItem(100, include_descendants=True, include_mapped=True),
+    ConceptSetItem(400, include_descendants=True, is_excluded=True),
+    ConceptSetItem(900),
+]
 
 matching_procedures = select(Procedure_Occurrence).where(
-    runtime_concept_predicate(
+    concept_set_membership(
         Procedure_Occurrence.procedure_concept_id,
-        concepts,
+        items,
+        concept_filter=ConceptFilter(require_standard=True),
     )
 )
 ```
 
-Constructing the specification or predicate performs no hierarchy expansion and no database access. Descendants are resolved by the database when the surrounding statement is executed. Exact IDs are rendered as parameters, so very large externally supplied lists should be staged as rows and joined rather than pushed through a single `IN` predicate.
-
-Some applications compose positive and negative rules independently rather than collecting them into one runtime set. `descendant_concept_select()` provides the lower-level hierarchy operation for that case and returns each matching descendant once:
-
-```python
-from omop_alchemy.toolkit.core.concepts import descendant_concept_select
-
-matching_procedures = select(Procedure_Occurrence).where(
-    Procedure_Occurrence.procedure_concept_id.in_(descendant_concept_select((100, 200))),
-    Procedure_Occurrence.procedure_concept_id.not_in(descendant_concept_select((400,))),
-)
-```
-
-Use `RuntimeConceptSetSpec` when the inclusions and exclusions form one configured set with exclusion precedence. Use `descendant_concept_select()` when the surrounding query or rule model owns how separate predicates are combined.
+The optional `concept_filter` applies to every member, listed ones included. `concept_set_select()` selects the members once each, `concept_set_page()` returns one page of them with the exact total, and `concept_set_membership()` tests a column against them. Pass `session=` to `concept_set_membership()` when the column may be on another database than the vocabulary. Building any of them performs no database access; the database resolves the set when the surrounding statement runs.
 
 ## Canonical modifier queries
 
