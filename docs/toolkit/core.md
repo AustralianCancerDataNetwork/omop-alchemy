@@ -54,6 +54,27 @@ Each row carries the source and standard concept identifiers, vocabularies, code
 
 Supplying `valid_on` makes the relationship and target date ranges part of the query, which is useful when a result must be reproducible against a dated vocabulary release. The query does not follow replacement relationships or `Maps to value`: those relationships answer different questions and should be handled by purpose-specific queries when a toolkit consumer needs them.
 
+## Read stored ancestry
+
+`ancestry_select()` reads the `concept_ancestor` rows of concepts, towards their ancestors or their descendants, as `origin`, `other` and the two levels of separation. `concept_ancestor` holds a row from every standard or classification concept to itself; it is left out unless `include_self=True`. `max_levels` bounds the fewest levels of separation and may be 0, which still reads level-0 rows between different concepts, such as a branded drug under its clinical drug. `others` restricts the other side, for checking given pairs.
+
+`ancestry_page()` returns one page of the rows of one concept with the exact total, ordered by fewest levels then the other concept. A `ConceptFilter` scope, such as `concept_classes`, is applied in SQL before paging.
+
+```python
+from omop_alchemy.cdm.query import ConceptFilter
+from omop_alchemy.toolkit.core.concepts import AncestryDirection, ancestry_page
+
+result = ancestry_page(
+    session,
+    concept_id,
+    AncestryDirection.DESCENDANTS,
+    limit=50,
+    offset=0,
+    concept_filter=ConceptFilter(concept_classes=("Clinical Drug",)),
+)
+result.rows, result.total
+```
+
 ::: omop_alchemy.toolkit.core.concepts
 
 ## Identify events across CDM tables
