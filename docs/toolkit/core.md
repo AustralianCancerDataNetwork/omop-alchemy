@@ -189,20 +189,26 @@ The timeline adapter presents conditions, measurements, observations, and drug e
 
 The timeline has a dedicated guide with session requirements, event mappings, and extension points: [Patient timelines](../advanced/timelines.md).
 
-## Convert body measurements
+## Convert measurement units
 
-Body-size calculations require weights and heights to use consistent units. The default conversion rules use the unit concept recorded on each measurement:
+The conversion rules use the unit concept recorded on each measurement. They normalise weight to kilograms, height to centimetres, and absorbed radiation dose to gray.
 
 ```python
-from omop_alchemy.toolkit.core.units import default_body_unit_conversion_rules
+from omop_alchemy.toolkit.core.units import (
+    default_body_unit_conversion_rules,
+    default_radiation_dose_unit_conversion_rules,
+)
 
-rules = default_body_unit_conversion_rules()
-weight_kg = rules.normalize_weight_kg(180.0, rules.units.lb)
-height_cm = rules.normalize_height_cm(70.0, rules.units.inch)
+body_rules = default_body_unit_conversion_rules()
+weight_kg = body_rules.normalize_weight_kg(180.0, body_rules.units.lb)
+height_cm = body_rules.normalize_height_cm(70.0, body_rules.units.inch)
+
+dose_rules = default_radiation_dose_unit_conversion_rules()
+dose_gy = dose_rules.normalize_dose_gy(200.0, dose_rules.units.cgy)
 ```
 
-An unknown unit, a missing unit, or a missing value produces `None`; values are never passed through as though they were already normalised. Deployments with local unit concepts can construct `BodyUnitConversionRules` with their own `BodySizeUnitConcepts` mapping.
+An unknown unit, a missing unit, or a missing value produces `None`. The default rules use unit concepts from `omop-semantics`. Deployments can supply local unit IDs through `BodySizeUnitConcepts` or `RadiationDoseUnitConcepts`.
 
-Clinical choices built on those conversions, including which measurements constitute baseline weight and how change is graded, belong to [`analytics.body_metrics`](analytics.md#body-metrics) and [`analytics.adverse_events`](analytics.md#adverse-events).
+The analytics guides describe how to choose a baseline weight, grade weight changes, and assess delivered dose. See [Body metrics](analytics.md#body-metrics), [Adverse events](analytics.md#adverse-events), and [Treatment summaries](analytics.md#treatment-summaries).
 
 ::: omop_alchemy.toolkit.core.units

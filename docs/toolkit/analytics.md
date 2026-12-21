@@ -73,7 +73,25 @@ The single-value properties return the first modality in this order for which th
 
 `sact_exposures` contains linked exposures whose concepts belong to the governed SACT set. `sact_dose_summaries_by_drug_concept` groups them by drug concept; `sact_dose_summary` provides an all-SACT summary. The summary keeps source units and carries a `DoseEvaluability` result. Mixed units or missing quantities remain visible instead of being presented as a valid combined dose.
 
-`rt_procedures` applies the governed radiotherapy procedure set. Site-grouped and whole-episode summaries expose dates, procedure and modifier concepts, counts, quantities, and dose evaluability. OMOP Procedure Occurrence does not provide a universal radiotherapy dose model, so these summaries preserve the available evidence for a site-specific policy rather than inferring one.
+`rt_procedures` applies the governed radiotherapy procedure set. The quantity-based properties `rt_dose_summary` and `rt_dose_summaries_by_site` summarize the resolved procedures. They add no dose-measurement query.
+
+For delivered external-beam dose, `read_rt_dose_measurements(session, procedure_ids)` reads the governed procedure-linked measurements in batches. Each `RTDoseMeasurement` preserves the recorded value and unit and exposes the normalized `dose_gy` for a positive, finite reading in a supported unit. A caller can supply local `unit_rules` when the source uses local unit concepts.
+
+For an episode, `rt_dose_measurements` performs that read on first access. `summarize_rt_dose_by_site()` reuses the cached result and attaches `RTDoseCoverage` and `dose_evaluability` to each summary.
+
+```python
+summaries = episode.summarize_rt_dose_by_site(comparable_groups=reviewed_site_keys)
+for summary in summaries:
+    coverage = summary.dose_coverage
+    if coverage is not None:
+        print(coverage.n_with_one_valid_dose, coverage.n_distinct_procedures)
+    if summary.dose_evaluability.evaluable:
+        print(summary.group_key, summary.total_dose_gy)
+```
+
+The summary's `n_procedures` counts its input rows. Dose coverage counts distinct procedures and identifies missing, invalid, incompatible, or competing readings. A `total_dose_gy` requires complete coverage and a group key included in `comparable_groups`. Include a key only after confirming that its deliveries describe the same target and dose scope. A care-plan identifier alone supplies grouping without establishing comparability.
+
+`summarize_rt_procedures_by(procedures, key, dose_measurements=readings, comparable_groups=reviewed_keys)` provides the same aggregation without an episode.
 
 `OncologyProcedure` and `OncologyDrugExposure` expose the same governed classifications on individual facts. `OncologyEpisodeEvent` retains resolution diagnostics when a linked event cannot be loaded.
 
@@ -82,7 +100,7 @@ The single-value properties return the first modality in this order for which th
 The oncology package publishes lazy governed concept specifications for T, N,
 M, and group stage, tumour grade, and metastatic disease. Laterality and tumour
 size are exposed as governed scalar accessors. These declarations consume
-`omop-semantics` (the package already requires `>=0.6.2`). Importing the module does not expand a vocabulary or
+the optional `omop-alchemy[semantics]` dependency. Importing the module does not expand a vocabulary or
 contact a database.
 
 Stage selection is a query policy over an already filtered canonical modifier
@@ -137,6 +155,7 @@ a non-empty priority must contain every `StageBasis` exactly once.
 
 ::: omop_alchemy.toolkit.analytics.oncology.OncologyEpisode
     options:
+      inherited_members: true
       members:
         - is_disease_episode
         - is_overarching
@@ -152,6 +171,8 @@ a non-empty priority must contain every `StageBasis` exactly once.
         - child_treatment_episodes_by_modality
         - child_treatment_episodes_by_concept_modality
         - rt_procedures
+        - rt_dose_measurements
+        - summarize_rt_dose_by_site
         - rt_dose_summaries_by_site
         - rt_dose_summary
         - sact_exposures
@@ -166,6 +187,12 @@ a non-empty priority must contain every `StageBasis` exactly once.
     options:
       members:
         - from_procedures
+
+::: omop_alchemy.toolkit.analytics.oncology.RTDoseCoverage
+
+::: omop_alchemy.toolkit.analytics.oncology.RTDoseMeasurement
+
+::: omop_alchemy.toolkit.analytics.oncology.read_rt_dose_measurements
 
 ::: omop_alchemy.toolkit.analytics.oncology.SACTDoseSummary
     options:

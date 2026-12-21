@@ -39,6 +39,7 @@ from .oncology_event import OncologyEpisodeEvent, OncologyEpisodeEventMixin
 from .oncology_procedure_occurrence import OncologyProcedure
 from .oncology_rt_dosing import (
     OncologyRTDosingMixin,
+    RTDoseCoverage,
     RTDoseSummary,
     rt_dose_evaluability,
     rt_site_key,
@@ -50,6 +51,7 @@ from .oncology_sact_dosing import (
     sact_dose_evaluability,
     summarize_sact_exposures_by,
 )
+from .rt_dose_measurements import RTDoseMeasurement, read_rt_dose_measurements
 
 __all__ = [
     "CANCER_INDICATING_SURGERY",
@@ -73,6 +75,8 @@ __all__ = [
     "OncologyProcedure",
     "OncologyRTDosingMixin",
     "OncologySACTDosingMixin",
+    "RTDoseCoverage",
+    "RTDoseMeasurement",
     "RTDoseSummary",
     "SACTDoseSummary",
     "StageBasis",
@@ -81,6 +85,7 @@ __all__ = [
     "laterality_modifier_concept_id",
     "overarching_episode_type_concept_id",
     "preferred_stage_select",
+    "read_rt_dose_measurements",
     "resolve_cancer_indicating_surgery_procedure_concept_ids",
     "resolve_diagnostic_staging_procedure_concept_ids",
     "resolve_rt_procedure_concept_ids",

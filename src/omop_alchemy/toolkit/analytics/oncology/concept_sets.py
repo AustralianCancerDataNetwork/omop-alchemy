@@ -97,10 +97,9 @@ def resolve_sact_drug_concept_ids(session: so.Session) -> ResolvedConceptGroup:
     return resolve_concept_group(session, SACT_DRUGS)
 
 
-# Episode-type concepts: scalars and enum sets, not descendant-expanding groups.
-# ``.ids`` is the correct accessor for an enum-backed unit and is not deprecated.
+# Episode-type concepts: scalars and exact enum members, not descendant-expanding groups.
 def disease_episode_type_concept_ids() -> tuple[int, ...]:
-    return tuple(default_semantics_runtime().types.disease_episode_types.ids)
+    return tuple(default_semantics_runtime().types.disease_episode_types.exact_ids)
 
 
 def overarching_episode_type_concept_id() -> int:
@@ -108,7 +107,7 @@ def overarching_episode_type_concept_id() -> int:
 
 
 def treatment_episode_type_concept_ids() -> tuple[int, ...]:
-    return tuple(default_semantics_runtime().types.treatment_episode_types.ids)
+    return tuple(default_semantics_runtime().types.treatment_episode_types.exact_ids)
 
 
 def treatment_regimen_episode_concept_id() -> int:
@@ -128,4 +127,11 @@ def tumor_size_modifier_concept_id() -> int:
     """Governed numeric modifier concept used for tumour size."""
     return int(
         default_semantics_runtime().condition_modifiers.numeric_condition_modifiers.tumor_size
+    )
+
+
+def actual_external_beam_dose_concept_id() -> int:
+    """Exact numeric modifier concept for recorded external-beam dose."""
+    return int(
+        default_semantics_runtime().treatment_modifiers.numeric_procedure_modifiers.actual_external_beam_dose
     )
