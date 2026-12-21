@@ -162,18 +162,18 @@ def in_values(column: sa.SQLColumnExpression[Any], values: Iterable[Any]) -> sa.
 
 
 @dataclass(frozen=True)
-class Page[RowT: tuple[Any, ...]]:
+class Page[ItemT]:
     """One window of an ordered result and the size of the whole result.
 
     Attributes
     ----------
-    rows : list[sqlalchemy.Row]
+    rows : list
         The rows of the window, in page order.
     total : int
         Rows in the whole result, not only the window.
     """
 
-    rows: list[sa.Row[RowT]]
+    rows: list[ItemT]
     total: int
 
 
@@ -184,7 +184,7 @@ def page[RowT: tuple[Any, ...]](
     order_by: Sequence[sa.ColumnElement[Any]],
     limit: int,
     offset: int,
-) -> Page[RowT]:
+) -> Page[sa.Row[RowT]]:
     """Return one window of stmt in a fixed order, with the exact total.
 
     ``order_by`` replaces any ordering of stmt. Its last key must be unique
