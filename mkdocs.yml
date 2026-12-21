@@ -152,4 +152,5 @@ nav:
       - Backends: advanced/backends.md
       - Patient Timelines: advanced/timelines.md
       - PostgreSQL Full-Text Search: advanced/fulltext.md
+      - Schema Revisions: advanced/migrations.md
       - Vocabulary Load Performance: advanced/vocabulary_load_performance.md

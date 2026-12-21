@@ -365,7 +365,9 @@ def _register_restored_schemas(context: MaintenanceContext, input_path: str | Pa
     from ..config import create_cdm_engines
 
     try:
-        primary, vocab = create_cdm_engines(context.resolved, register_claims=True)
+        primary, vocab = create_cdm_engines(
+            context.resolved, register_claims=True, enforce_revision=False
+        )
     except SchemaDriftError as exc:
         error_text = str(exc).lower()
         missing_baseline = any(
@@ -456,7 +458,7 @@ app = typer.Typer(
 
 
 @app.command("backup-database")
-@omop_command("backup-database", dry_run=True, writes=False)
+@omop_command("backup-database", dry_run=True, writes=False, enforce_revision=False)
 def backup_database_command(
     conn: MaintenanceContext,
     output_path: Annotated[
@@ -495,7 +497,7 @@ def backup_database_command(
 
 
 @app.command("restore-database")
-@omop_command("restore-database", dry_run=True, writes=False)
+@omop_command("restore-database", dry_run=True, writes=False, enforce_revision=False)
 def restore_database_command(
     conn: MaintenanceContext,
     input_path: Annotated[

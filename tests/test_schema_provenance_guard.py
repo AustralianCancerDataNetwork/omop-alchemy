@@ -31,7 +31,7 @@ def _fresh_role_rows(pg_db, cleanup_after_test):
 
 @pytest.mark.parametrize("schema", ["pr57_drift_primary_a", "pr57_drift_primary_b"])
 def test_create_cdm_engines_rejects_primary_schema_drift(pg_db, schema):
-    engines = create_cdm_engines(pg_db.resolved)
+    engines = create_cdm_engines(pg_db.resolved, enforce_revision=False)
     for engine in set(engines):
         engine.dispose()
 
@@ -40,11 +40,11 @@ def test_create_cdm_engines_rejects_primary_schema_drift(pg_db, schema):
     drifted = resolve_with_role_schemas(guarded, {Role.PRIMARY: schema}, resolver=resolver)
 
     with pytest.raises(SchemaDriftError):
-        create_cdm_engines(require_cdm(drifted))
+        create_cdm_engines(require_cdm(drifted), enforce_revision=False)
 
 
 def test_create_missing_tables_cli_rejects_drift_before_creating_tables(pg_db, monkeypatch):
-    engines = create_cdm_engines(pg_db.resolved)
+    engines = create_cdm_engines(pg_db.resolved, enforce_revision=False)
     for engine in set(engines):
         engine.dispose()
 
