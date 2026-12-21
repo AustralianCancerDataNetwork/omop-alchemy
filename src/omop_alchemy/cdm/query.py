@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -35,6 +36,15 @@ class ConceptFilter:
         When ``True``, only concepts where ``Concept.is_valid`` is ``True``
         are returned (``invalid_reason`` is ``NULL``/blank/whitespace, i.e.
         not ``'D'`` or ``'U'``). Default ``False``.
+
+    Notes
+    -----
+    - ``concept_ids``, ``domains`` and ``vocabularies`` are sets in meaning, so duplicates
+      are removed and the values are sorted when the filter is created. Equal filters
+      compare and hash equal and can key a cache.
+    - An empty tuple matches no concepts. ``None`` imposes no constraint.
+    - A ``TypeError`` is raised for a value that is not a tuple, and for elements that are
+      not integers (``concept_ids``) or strings (``domains``, ``vocabularies``).
     """
 
     concept_ids: tuple[int, ...] | None = None
@@ -43,6 +53,28 @@ class ConceptFilter:
     require_standard: bool = False
     include_classification: bool = False
     require_active: bool = False
+
+    def __post_init__(self) -> None:
+        for name, element_type in (
+            ("concept_ids", numbers.Integral),
+            ("domains", str),
+            ("vocabularies", str),
+        ):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if not isinstance(value, tuple):
+                raise TypeError(
+                    f"ConceptFilter.{name} must be a tuple, not {type(value).__name__}."
+                )
+            items = set()
+            for item in value:
+                # bool is subclass of int, but we don't want to accept True/False as concept IDs.
+                if isinstance(item, bool) or not isinstance(item, element_type):
+                    expected = "integers" if element_type is numbers.Integral else "strings"
+                    raise TypeError(f"ConceptFilter.{name} must contain {expected}, got {item!r}.")
+                items.add(int(item) if element_type is numbers.Integral else item)
+            object.__setattr__(self, name, tuple(sorted(items)))
 
     def apply(self, query: sa.Select) -> sa.Select:
         """Apply filter constraints to a Select whose FROM clause includes Concept."""
