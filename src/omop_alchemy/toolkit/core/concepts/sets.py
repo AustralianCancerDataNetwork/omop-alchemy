@@ -142,7 +142,7 @@ def concept_set_page(
     limit: int,
     offset: int,
     concept_filter: ConceptFilter | None = None,
-) -> Page[tuple[int]]:
+) -> Page[sa.Row[tuple[int]]]:
     """Return one page of the members of a concept set, ordered by concept, with the total.
 
     Parameters
