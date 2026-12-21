@@ -10,7 +10,7 @@ from oa_configurator import Dialect, Role, physical_schema_of, qualified
 from sqlalchemy.dialects.postgresql import REGCONFIG, TSVECTOR
 from sqlalchemy.sql import func
 
-from .base import Backend, FullTextError, FullTextTargetConfig, SidecarConfig
+from .base import Backend, FullTextError, FullTextTargetConfig, IndexUsage, SidecarConfig
 
 _STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 _TEXTLIKE_CAST = re.compile(r"::(?:text|varchar|character varying|bpchar|char)\b", re.IGNORECASE)
@@ -175,6 +175,9 @@ class PostgresBackend(Backend):
         parts.append(_TEXTLIKE_CAST.sub("", sql_text[last_end:]).replace(" ", "").lower())
         return "".join(parts)
 
+    def normalize_index_predicate(self, sql_text: str) -> str:
+        return super().normalize_index_predicate(self.normalize_index_expression(sql_text))
+
     # ── Table operations ─────────────────────────────────────────────────────
 
     def analyze_table(
@@ -201,6 +204,38 @@ class PostgresBackend(Backend):
             conn, index_name, physical_schema=physical_schema_of(conn, schema_tag=schema_tag)
         )
         return bool(conn.scalar(sa.select(sa.func.to_regclass(qualified_index_name).is_not(None))))
+
+    def index_usage(
+        self,
+        conn: sa.Connection,
+        index_name: str,
+        *,
+        schema_tag: str = Role.PRIMARY.value,
+    ) -> IndexUsage:
+        qualified_index_name = qualified(
+            conn, index_name, physical_schema=physical_schema_of(conn, schema_tag=schema_tag)
+        )
+        index_oid = sa.func.to_regclass(qualified_index_name)
+        row = conn.execute(
+            sa.select(
+                sa.func.pg_relation_size(index_oid),
+                sa.select(sa.literal_column("idx_scan"))
+                .select_from(sa.text("pg_stat_user_indexes"))
+                .where(sa.literal_column("indexrelid") == index_oid)
+                .scalar_subquery(),
+            )
+        ).one()
+        size_bytes, scans = row
+        return IndexUsage(size_bytes=size_bytes, scans=scans)
+
+    def extension_installed(self, conn: sa.Connection, extension_name: str) -> bool:
+        return bool(
+            conn.scalar(
+                sa.select(sa.literal(1))
+                .select_from(sa.text("pg_extension"))
+                .where(sa.literal_column("extname") == extension_name)
+            )
+        )
 
     def drop_index_if_exists(
         self, conn: sa.Connection, index_name: str, *, schema_tag: str = Role.PRIMARY.value
