@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: omop-alchemy
+abstract: "SQLAlchemy models for the OHDSI OMOP Common Data Model."
+authors:
+  - family-names: Kennedy
+    given-names: Georgie
+    orcid: "https://orcid.org/0000-0003-2331-0530"
+  - family-names: Loesch
+    given-names: Nico
+contact:
+  - family-names: Kennedy
+    given-names: Georgie
+    orcid: "https://orcid.org/0000-0003-2331-0530"
+  - family-names: Loesch
+    given-names: Nico
+doi: 10.5281/zenodo.25237372
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25237372
+    description: "All versions on Zenodo; resolves to the latest archived release."
+  - type: doi
+    value: 10.5281/zenodo.25237373
+    description: "Release v3.0.0 on Zenodo."
+repository-code: "https://github.com/AustralianCancerDataNetwork/omop-alchemy"
+license: Apache-2.0
+keywords:
+  - OMOP
+  - OHDSI
+  - clinical-data
+  - health-informatics
+  - sqlalchemy
+  - ETL
+  - real-world-evidence
